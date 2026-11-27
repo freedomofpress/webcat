@@ -5,18 +5,27 @@ import {
   Uint8ArrayToBase64Url,
   Uint8ArrayToHex,
 } from "@freedomofpress/crypto-browser";
+import { TrustedRoot } from "@freedomofpress/sigstore-browser";
 import { hashKey, importKey } from "@freedomofpress/sigsum/dist/crypto";
 import { compilePolicy } from "@freedomofpress/sigsum/dist/policyCompiler";
 import { RawPublicKey } from "@freedomofpress/sigsum/dist/types";
 import { describe, expect, it, vi } from "vitest";
 
-import { EnrollmentTypes, Manifest } from "../../src/webcat/interfaces/bundle";
+import {
+  Enrollment,
+  EnrollmentTypes,
+  Manifest,
+  SigsumEnrollment,
+  SigsumSignatures,
+} from "../../src/webcat/interfaces/bundle";
 import { WebcatErrorCode } from "../../src/webcat/interfaces/errors";
 import {
   cspErrors,
   RESTRICTED_DIRECTIVES,
   validateCSP,
   validateManifest,
+  validateSigstoreEnrollment,
+  validateSigsumEnrollment,
   verifySigsumManifest,
 } from "../../src/webcat/validators";
 
@@ -492,6 +501,36 @@ describe("validateCSP", () => {
   });
 });
 
+describe("validateSigsumEnrollment", () => {
+  const enrollment: Enrollment = {
+    type: EnrollmentTypes.Sigsum,
+    policy: "policy",
+    signers: ["signer1", "signer2", "signer3"],
+    threshold: 2,
+    max_age: 3600,
+    logs: {
+      log1: "https://log.example.com",
+    },
+  };
+
+  it("accepts a valid enrollment", () => {
+    expect(validateSigsumEnrollment(enrollment)).toBeNull();
+  });
+});
+
+describe("validateSigstoreEnrollment", () => {
+  const enrollment: Enrollment = {
+    type: EnrollmentTypes.Sigstore,
+    trusted_root: {} as TrustedRoot,
+    claims: { "2.5.29.17": "alice@example.com" },
+    max_age: 3600,
+  };
+
+  it("accepts a valid enrollment", () => {
+    expect(validateSigstoreEnrollment(enrollment)).toBeNull();
+  });
+});
+
 describe("validateManifest", () => {
   const manifest: Manifest = {
     manifest_schema: 1,
@@ -563,7 +602,11 @@ describe("verifySigsumManifest", () => {
   // Builds a policy with one witness per offset (quorum "any", or "none" when
   // there are no witnesses) and a cosigned tree head whose cosignature
   // timestamps are now + offset. Verifies a manifest carrying that tree head.
-  const verify = async (offsets: number[], withTimestamp = true) => {
+  const verify = async (
+    offsets: number[],
+    withTimestamp: boolean | number = true,
+    withQuorum = true,
+  ) => {
     const log = await rawKey();
     const witnesses = await Promise.all(offsets.map(rawKey));
     const names = witnesses.map((_, i) => `w${i}`);
@@ -573,11 +616,17 @@ describe("verifySigsumManifest", () => {
           .map((w, i) => `witness ${names[i]} ${Uint8ArrayToHex(w)}\n`)
           .join("") +
         (witnesses.length
-          ? `group g any ${names.join(" ")}\nquorum g\n`
+          ? `group g all ${names.join(" ")}\nquorum g\n`
           : "quorum none\n"),
     );
+    if (!withQuorum) {
+      witnesses.pop();
+    }
 
-    const now = Math.floor(Date.now() / 1000);
+    const now =
+      typeof withTimestamp === "number"
+        ? withTimestamp
+        : Math.floor(Date.now() / 1000);
     const sig = "00".repeat(64);
     const treeHead = [
       "tree_size=1",
@@ -634,6 +683,108 @@ describe("verifySigsumManifest", () => {
     const { result } = await verify([-10], false);
     expect(result).toMatchObject({
       code: WebcatErrorCode.Manifest.TIMESTAMP_MISSING,
+    });
+  });
+
+  it("rejects when no log key verifies the tree head", async () => {
+    const { verifySignedTreeHead } =
+      await import("@freedomofpress/sigsum/dist/crypto");
+    vi.mocked(verifySignedTreeHead).mockResolvedValueOnce(false);
+    const { result } = await verify([-10]);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a policy that does not satisfy quorum", async () => {
+    const { result } = await verify([-10, 100000], true, false);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest that cannot be canonicalized", async () => {
+    const result = await verifySigsumManifest(
+      {} as SigsumEnrollment,
+      {
+        x: NaN,
+      } as unknown as Manifest,
+      {},
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest that cannot be canonicalized", async () => {
+    const result = await verifySigsumManifest(
+      {} as SigsumEnrollment,
+      {
+        x: NaN,
+      } as unknown as Manifest,
+      {},
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects on missing signatures", async () => {
+    const result = await verifySigsumManifest(
+      {} as SigsumEnrollment,
+      {} as Manifest,
+      undefined as unknown as SigsumSignatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Bundle.SIGNATURES_MISSING,
+    });
+  });
+
+  it("ignores a signer not present in the enrollment", async () => {
+    const signer = Uint8ArrayToBase64Url(await rawKey());
+    const result = await verifySigsumManifest(
+      {
+        threshold: 1,
+      } as SigsumEnrollment,
+      {} as Manifest,
+      {
+        [signer]: "proof",
+      },
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.THRESHOLD_UNSATISFIED,
+    });
+  });
+
+  it("rejects when a signature fails to verify", async () => {
+    const { verifyMessageWithCompiledPolicy } =
+      await import("@freedomofpress/sigsum");
+    vi.mocked(verifyMessageWithCompiledPolicy).mockRejectedValueOnce(
+      new Error(),
+    );
+    const { result } = await verify([-10]);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest with a timestamp in the future", async () => {
+    const { result } = await verify(
+      [-10],
+      Math.floor(Date.now() / 1000) + 3600,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.NOT_YET_VALID,
+    });
+  });
+
+  it("rejects an expired manifest", async () => {
+    const { result } = await verify(
+      [-10],
+      Math.floor(Date.now() / 1000) - 3600,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.EXPIRED,
     });
   });
 });

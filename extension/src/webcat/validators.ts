@@ -271,7 +271,7 @@ export async function witnessTimestampsFromCosignedTreeHead(
   const compiled = parseCompiledPolicy(compiledPolicy);
   const logs = await importAndHashAll(compiled.logsRaw);
   const witnesses = await importAndHashAll(compiled.witnessesRaw);
-  const cosignedTreeHead: CosignedTreeHead = await parseCosignedTreeHead(
+  const cosignedTreeHead: CosignedTreeHead = parseCosignedTreeHead(
     treeHead.split("\n"),
   );
 
