@@ -2,19 +2,28 @@
 // No browser/permissions mock: validators must load without a `browser`
 // global so tooling (e.g. webcat-cli) can import them.
 import {
+  stringToUint8Array,
   Uint8ArrayToBase64Url,
   Uint8ArrayToHex,
 } from "@freedomofpress/crypto-browser";
-import { TrustedRoot } from "@freedomofpress/sigstore-browser";
+import {
+  SigstoreBundle,
+  TrustedRoot,
+  VerificationPolicy,
+  X509Certificate,
+  X509Extension,
+} from "@freedomofpress/sigstore-browser";
 import { hashKey, importKey } from "@freedomofpress/sigsum/dist/crypto";
 import { compilePolicy } from "@freedomofpress/sigsum/dist/policyCompiler";
 import { RawPublicKey } from "@freedomofpress/sigsum/dist/types";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   Enrollment,
   EnrollmentTypes,
   Manifest,
+  SigstoreEnrollment,
+  SigstoreSignatures,
   SigsumEnrollment,
   SigsumSignatures,
 } from "../../src/webcat/interfaces/bundle";
@@ -26,6 +35,7 @@ import {
   validateManifest,
   validateSigstoreEnrollment,
   validateSigsumEnrollment,
+  verifySigstoreManifest,
   verifySigsumManifest,
 } from "../../src/webcat/validators";
 
@@ -46,6 +56,23 @@ vi.mock("@freedomofpress/sigsum/dist/crypto", async (importOriginal) => ({
 vi.mock("../../src/webcat/logger", () => ({
   logger: {
     addLog: vi.fn(),
+  },
+}));
+const mockVerifyArtifactPolicy = vi.fn(
+  async (policy: VerificationPolicy, bundle: SigstoreBundle) => {
+    await policy.verify(
+      bundle.verificationMaterial.certificate as unknown as X509Certificate,
+    );
+    return true;
+  },
+);
+vi.mock("@freedomofpress/sigstore-browser", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@freedomofpress/sigstore-browser")
+  >()),
+  SigstoreVerifier: class {
+    loadSigstoreRoot = vi.fn();
+    verifyArtifactPolicy = mockVerifyArtifactPolicy;
   },
 }));
 
@@ -785,6 +812,251 @@ describe("verifySigsumManifest", () => {
     );
     expect(result).toMatchObject({
       code: WebcatErrorCode.Manifest.EXPIRED,
+    });
+  });
+});
+
+describe("verifySigstoreManifest", () => {
+  let enrollment: SigstoreEnrollment;
+  let manifest: Manifest;
+  let signatures: SigstoreSignatures;
+  let certificate: {
+    -readonly [P in keyof X509Certificate]: X509Certificate[P];
+  };
+
+  beforeEach(() => {
+    enrollment = {
+      type: EnrollmentTypes.Sigstore,
+      trusted_root: {} as TrustedRoot,
+      claims: {
+        "2.5.29.17": "example.com",
+      },
+      max_age: 3600,
+    };
+    manifest = {} as Manifest;
+    certificate = {
+      notBefore: new Date(),
+      extSubjectAltName: {
+        otherName: vi.fn(() => "example.com"),
+      } as unknown as X509Certificate["extSubjectAltName"],
+      extension: vi.fn(),
+    } as unknown as X509Certificate;
+    signatures = [
+      {
+        verificationMaterial: {
+          certificate,
+        },
+      } as unknown as SigstoreBundle,
+    ];
+  });
+
+  it("accepts a valid manifest", async () => {
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on missing SAN", async () => {
+    certificate.extSubjectAltName = undefined;
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Certificate missing SubjectAlternativeName"],
+    });
+  });
+
+  it("rejects on SAN mismatch", async () => {
+    enrollment.claims["2.5.29.17"] = "bad SAN";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: SAN mismatch for 2.5.29.17: expected 'bad SAN'"],
+    });
+  });
+
+  it("rejects on missing extension", async () => {
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Certificate missing extension 1.2.3.4"],
+    });
+  });
+
+  it("accepts DER-wrapped string in extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {
+        subs: [{ value: stringToUint8Array("claim") }],
+      },
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("accepts raw octet string in extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("claim"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on non-decodable extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {
+        subs: [{ value: {} }],
+      },
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Unable to decode extension 1.2.3.4"],
+    });
+  });
+
+  it("accepts extension by prefix", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("claiming something"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "^claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on mismatching extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("not the claimed value"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: [
+        "bundle 0: Extension 1.2.3.4 mismatch: got 'not the claimed value', expected 'claim'",
+      ],
+    });
+  });
+
+  it("rejects a certificate issued in the future", async () => {
+    certificate.notBefore = new Date(Date.now() + 3600 * 1000);
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.NOT_YET_VALID,
+      details: [
+        `${Math.floor(certificate.notBefore.getTime() / 1000)}`,
+        `${Math.floor(Date.now() / 1000)}`,
+      ],
+    });
+  });
+
+  it("rejects an expired manifest", async () => {
+    certificate.notBefore = new Date(
+      Date.now() - (enrollment.max_age + 1) * 1000,
+    );
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.EXPIRED,
+      details: [
+        "3600",
+        `${Math.floor(certificate.notBefore.getTime() / 1000)}`,
+      ],
+    });
+  });
+
+  it("rejects an missing signatures", async () => {
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      undefined as unknown as SigstoreSignatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Bundle.SIGNATURES_MISSING,
+    });
+  });
+
+  it("rejects a manifest that cannot be canonicalized", async () => {
+    manifest.version = NaN as unknown as string;
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest that does not verify against the policy", async () => {
+    mockVerifyArtifactPolicy.mockResolvedValueOnce(false);
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
     });
   });
 });
