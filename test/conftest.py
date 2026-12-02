@@ -6,7 +6,7 @@ import canonicaljson
 import hashlib
 import logging
 
-from helpers import Browser, UpdateServer, Server, TorBrowser, generate_ssl_cert
+from helpers import Browser, UpdateServer, Server, TorBrowser, AndroidBrowser, generate_ssl_cert
 from sigsum import BundleGenerator
 from pytest_benchmark.fixture import BenchmarkFixture
 
@@ -53,6 +53,7 @@ _tbb_safest_skips = {
 }
 _browser_skips = {
     "firefox": _firefox_skips,
+    "android": _firefox_skips,
     "tbb": {**_firefox_skips, **_tbb_skips},
     "tbb_safer": {**_tbb_skips, **_tbb_safer_skips},
     "tbb_safest": {**_tbb_skips, **_tbb_safer_skips, **_tbb_safest_skips},
@@ -174,6 +175,8 @@ def browser(request, ssl_cert, server, dnsnames, non_enrolled_dnsnames):
     cert_path, _ = ssl_cert
     if request.param == "firefox":
         b = Browser()
+    elif request.param == "android":
+        b = AndroidBrowser()
     elif request.param == "tbb":
         b = TorBrowser(allowed_addons=["webcat@freedom.press"])
     elif request.param == "tbb_safer":

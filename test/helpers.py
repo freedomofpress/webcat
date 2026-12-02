@@ -16,6 +16,8 @@ import socketserver
 import hashlib
 import datetime
 import ipaddress
+import tempfile
+import xml.etree.ElementTree as ET
 from base64 import b64decode, b64encode
 from pathlib import Path
 from time import sleep, monotonic
@@ -275,8 +277,11 @@ class Browser:
     def extension_logs(self):
         return list(getattr(self, "_ext_logs", []))
 
+    def current_tab(self):
+        return self.root.current_tab()
+
     def navigate(self, url):
-        current_tab = self.root.current_tab()
+        current_tab = self.current_tab()
         tab = TabActor(self.client, current_tab["actor"])
         actor_ids = tab.get_target()
         web = WindowGlobalActor(self.client, actor_ids["actor"])
@@ -291,7 +296,7 @@ class Browser:
             if in_extension:
                 console_actor_id = self._ext_console_id
             else:
-                current_tab = self.root.current_tab()
+                current_tab = self.current_tab()
                 tab = TabActor(self.client, current_tab["actor"])
                 actor_ids = tab.get_target()
                 console_actor_id = actor_ids["consoleActor"]
@@ -398,6 +403,123 @@ class TorBrowser(Browser):
                 }
             with open(self.profile_path.joinpath("extension-preferences.json"), "w") as file:
                 json.dump(prefs, file)
+
+class AndroidBrowser(Browser):
+    """Firefox for Android on a rooted emulator (a google_apis image, where
+    `adb root` works) so its profile and preferences can be seeded before the
+    first start. The host test servers are reached through `adb reverse`, the
+    debugger socket through `adb forward`."""
+    package = "org.mozilla.fenix"
+    device_tmp = "/data/local/tmp/webcat"
+
+    def __init__(self, additional_configs={}):
+        self.host = "127.0.0.1"
+        self.profile_path = Path(tempfile.mkdtemp())
+        configs = {
+            "devtools.debugger.prompt-connection": False,
+            "devtools.chrome.enabled": True,
+            **additional_configs,
+        }
+        with open(self.profile_path / "user.js", "w") as f:
+            for key, value in configs.items():
+                f.write(f"user_pref({json.dumps(key)}, {json.dumps(value)});\n")
+
+    def adb(self, *args):
+        p = subprocess.run(["adb", *args], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"adb {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
+        return p.stdout
+
+    @staticmethod
+    def shared_prefs(prefs):
+        """An Android SharedPreferences file, where Fenix keeps its settings."""
+        root = ET.Element("map")
+        for name, value in prefs.items():
+            tag = {bool: "boolean", int: "int"}[type(value)]
+            ET.SubElement(root, tag, name=name, value=str(value).lower())
+        return ET.tostring(root, encoding="unicode", xml_declaration=True)
+
+    def start(self, headless=False, start="about:blank", flags=None, port=6000):
+        self.port = port
+        self.adb("root")
+        self.adb("wait-for-device")
+        self.adb("shell", "pm", "clear", self.package)
+        # Fenix only starts the debugger server when its own setting is on,
+        # and shows onboarding until marked done
+        prefs = self.profile_path / "shared_prefs"
+        prefs.mkdir(exist_ok=True)
+        (prefs / "fenix_preferences.xml").write_text(self.shared_prefs({
+            "pref_key_remote_debugging": True,
+            "pref_key_telemetry": False,
+        }))
+        (prefs / "fenix.onboarding.xml").write_text(self.shared_prefs({
+            "fenix.onboarding.last_version": 1,
+        }))
+        mozilla = self.profile_path / "files" / "mozilla"
+        (mozilla / "webcat.default").mkdir(parents=True, exist_ok=True)
+        (mozilla / "profiles.ini").write_text(
+            "[General]\nStartWithLastProfile=1\n\n"
+            "[Profile0]\nName=default\nIsRelative=1\nPath=webcat.default\nDefault=1\n")
+        for name in ("user.js", "cert_override.txt"):
+            if (self.profile_path / name).exists():
+                os.replace(self.profile_path / name, mozilla / "webcat.default" / name)
+        self.adb("shell", "rm", "-rf", self.device_tmp)
+        self.adb("push", str(self.profile_path), self.device_tmp)
+        # files must end up owned and SELinux-labelled as the app's own
+        data = f"/data/data/{self.package}"
+        self.adb("shell", f"cp -r {self.device_tmp}/. {data} && chown -R $(stat -c %U:%G {data}) {data} && restorecon -RD {data}")
+        self.adb("reverse", "tcp:8443", "tcp:8443")
+        self.adb("reverse", "tcp:1234", "tcp:1234")
+        self.adb("forward", f"tcp:{port}", f"localabstract:{self.package}/firefox-debugger-socket")
+        self.adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", start,
+                 "-n", f"{self.package}/org.mozilla.fenix.IntentReceiverActivity")
+        logging.info("Fenix started.")
+        deadline = monotonic() + 180
+        try:
+            # Gecko opens the debugger socket well after the activity shows
+            while f"{self.package}/firefox-debugger-socket" not in self.adb("shell", "cat", "/proc/net/unix"):
+                if monotonic() > deadline:
+                    raise RuntimeError("debugger socket did not open within 180s")
+                sleep(1)
+            self.client = RDPClient(timeout_sec=20)
+            self.client.connect(self.host, self.port)
+            self.root = RootActor(self.client)
+            while True:
+                try:
+                    if self.current_tab() and self.execute("true") is True:
+                        break
+                except Exception as e:
+                    logging.info(f"tab not ready: {e!r}")
+                if monotonic() > deadline:
+                    raise RuntimeError("browser tab not responsive within 180s")
+                sleep(1)
+        except Exception:
+            self.destroy()
+            raise
+        logging.info("RDP connection established.")
+
+    def current_tab(self):
+        # Fenix reports no tab as selected; it shows the newest one
+        tabs = self.root.list_tabs() or []
+        return next((t for t in tabs if t.get("selected")), tabs[-1] if tabs else None)
+
+    def destroy(self):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+        self.adb("shell", "am", "force-stop", self.package)
+        for args in (("forward", "--remove", f"tcp:{self.port}"),
+                     ("reverse", "--remove", "tcp:8443"), ("reverse", "--remove", "tcp:1234")):
+            try:
+                self.adb(*args)
+            except RuntimeError:
+                pass  # never set up when start failed early
+
+    def install_extension(self, path):
+        device_path = f"{self.device_tmp}/{os.path.basename(path)}"
+        self.adb("push", path, device_path)
+        return super().install_extension(device_path)
 
 class Hook:
     type = "text/plain"
