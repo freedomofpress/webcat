@@ -723,8 +723,20 @@ describe("verifySigsumManifest", () => {
     });
   });
 
-  it("rejects a policy that does not satisfy quorum", async () => {
+  it("rejects on unsatisfied quorum caused by missing cosignature", async () => {
     const { result } = await verify([-10, 100000], true, false);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects on unsatisfied quorum caused by bad cosignature", async () => {
+    const { verifyCosignedTreeHead } =
+      await import("@freedomofpress/sigsum/dist/crypto");
+    vi.mocked(verifyCosignedTreeHead)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const { result } = await verify([-10, 100000], true);
     expect(result).toMatchObject({
       code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
     });
@@ -885,6 +897,39 @@ describe("verifySigstoreManifest", () => {
       code: WebcatErrorCode.Manifest.VERIFY_FAILED,
       details: ["bundle 0: SAN mismatch for 2.5.29.17: expected 'bad SAN'"],
     });
+  });
+
+  it("accepts an RFC 822 SAN", async () => {
+    vi.mocked(certificate.extSubjectAltName?.otherName)?.mockReturnValue(
+      undefined,
+    );
+    (
+      certificate.extSubjectAltName as unknown as Record<string, string>
+    ).rfc822Name = "example.com";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("accepts a URI SAN", async () => {
+    vi.mocked(certificate.extSubjectAltName?.otherName)?.mockReturnValue(
+      undefined,
+    );
+    (certificate.extSubjectAltName as unknown as Record<string, string>).uri =
+      "example.com";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
   });
 
   it("rejects on missing extension", async () => {
