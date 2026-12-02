@@ -457,7 +457,7 @@ export class WebcatRequestHandler extends RequestHandler {
         .map((url) => new URL(url).hostname)
         .filter(Boolean)
         .map(site);
-      // Places matches text against URLs and titles, so filter by site.
+      // history.search matches text anywhere in URLs and titles, so filter by site.
       const inHistory = new Map<string, Promise<boolean>>();
       const stillVisited = (s: string) => {
         let known = inHistory.get(s);
@@ -471,10 +471,10 @@ export class WebcatRequestHandler extends RequestHandler {
         }
         return known;
       };
-      // We delete an entry when the site the user was on has no page left in
-      // history, or when the enrolled site itself was in the event and has no
-      // page left either. Embedded origins have no pages of their own, so
-      // only the first rule ever reaches them.
+      // The first party is a page the user navigated to. If history has no
+      // page of its site left, we delete the entry. The enrolled origin may
+      // have been loaded only as an iframe, which never enters history. So we
+      // check it only when the event removed its site.
       const forgotten = async (key: CacheKey<CachePartition>) => {
         // The first party of an opaque origin is a request id, not a URL.
         const [fqdn, { firstParty }] = parseCacheKey(key);
