@@ -232,7 +232,13 @@ describe("WebcatRequestHandler", () => {
       await db.origins.set(k, {} as never);
       await db.nonOrigins.add(k);
     }
-    vi.spyOn(db.baselines, "getKeys").mockResolvedValue([subdomain, other]);
+    const privateKey = CacheKey("cdn.enrolled.example", {
+      firstParty: "https://other.example",
+      cookieStoreId: "firefox-private",
+    });
+    vi.spyOn(db.baselines, "getKeys").mockImplementation(async (_, area) =>
+      area === "session" ? [privateKey] : [subdomain, other],
+    );
     const removeBaseline = vi
       .spyOn(db.baselines, "remove")
       .mockResolvedValue(undefined);
@@ -263,7 +269,10 @@ describe("WebcatRequestHandler", () => {
     });
     expect(await db.origins.keys()).toEqual([other, opaque]);
     expect(await db.nonOrigins.values()).toEqual([other, opaque]);
-    expect(removeBaseline.mock.calls).toEqual([[subdomain]]);
+    expect(removeBaseline.mock.calls).toEqual([
+      [subdomain, "local"],
+      [privateKey, "session"],
+    ]);
 
     // A removal the extension never saw: other.example is gone from history
     history = ["https://notother.example/"];
@@ -279,7 +288,7 @@ describe("WebcatRequestHandler", () => {
     await onVisitRemoved({ allHistory: true, urls: [] });
     expect(await db.origins.keys()).toEqual([]);
     expect(await db.nonOrigins.values()).toEqual([]);
-    expect(clearBaselines).toHaveBeenCalled();
+    expect(clearBaselines).toHaveBeenCalledWith("", "session");
   });
 
   it("records a worker script's first party before its body is released", async () => {
