@@ -76,6 +76,8 @@ vi.mock("@freedomofpress/sigstore-browser", async (importOriginal) => ({
   },
 }));
 
+vi.useFakeTimers();
+
 describe("cspErrors", () => {
   it("reports every problem, not just the first", () => {
     expect(
