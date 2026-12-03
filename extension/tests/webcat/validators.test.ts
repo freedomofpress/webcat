@@ -626,9 +626,10 @@ describe("verifySigsumManifest", () => {
       (await hashKey(await importKey(new RawPublicKey(raw)))).bytes,
     );
 
-  // Builds a policy with one witness per offset (quorum "any", or "none" when
+  // Builds a policy with one witness per offset (quorum "all", or "none" when
   // there are no witnesses) and a cosigned tree head whose cosignature
-  // timestamps are now + offset. Verifies a manifest carrying that tree head.
+  // timestamps are now + offset. Passing withQuorum = false omits the last
+  // cosignature. Verifies a manifest carrying that tree head.
   const verify = async (
     offsets: number[],
     withTimestamp: boolean | number = true,
