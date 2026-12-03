@@ -1057,7 +1057,7 @@ describe("verifySigstoreManifest", () => {
     });
   });
 
-  it("rejects an missing signatures", async () => {
+  it("rejects missing signatures", async () => {
     const result = await verifySigstoreManifest(
       enrollment,
       manifest,
