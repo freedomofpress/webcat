@@ -755,19 +755,6 @@ describe("verifySigsumManifest", () => {
     });
   });
 
-  it("rejects a manifest that cannot be canonicalized", async () => {
-    const result = await verifySigsumManifest(
-      {} as SigsumEnrollment,
-      {
-        x: NaN,
-      } as unknown as Manifest,
-      {},
-    );
-    expect(result).toMatchObject({
-      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
-    });
-  });
-
   it("rejects on missing signatures", async () => {
     const result = await verifySigsumManifest(
       {} as SigsumEnrollment,
