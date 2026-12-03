@@ -443,24 +443,18 @@ export class OriginState implements IOriginState {
     const isPrivate = partition.cookieStoreId === "firefox-private";
     const key = CacheKey(fqdn, partition);
     const area = isPrivate ? "session" : "local";
+    // Like HSTS in Firefox, private windows never read persisted state.
     const own: Seen | undefined = await this.#db.baselines.get(key, area);
-    // Private windows also read what normal windows persisted for the site.
-    const persisted: Seen | undefined = isPrivate
-      ? await this.#db.baselines.get(
-          CacheKey(fqdn, { ...partition, cookieStoreId: "firefox-default" }),
-        )
-      : undefined;
-    for (const known of [persisted, own]) {
-      if (!known) continue;
-      if (isNewerSemver(known.version, version)) {
+    if (own) {
+      if (isNewerSemver(own.version, version)) {
         return this.#fail(
           new WebcatError(WebcatErrorCode.Baseline.DOWNGRADE, [
-            known.version,
+            own.version,
             version,
           ]),
         );
       }
-      if (!isNewerSemver(version, known.version) && known.hash !== seen.hash) {
+      if (!isNewerSemver(version, own.version) && own.hash !== seen.hash) {
         return this.#fail(
           new WebcatError(WebcatErrorCode.Baseline.FORK, [version]),
         );

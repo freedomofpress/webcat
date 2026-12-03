@@ -441,6 +441,7 @@ export class WebcatRequestHandler extends RequestHandler {
       await this.#db.origins.clear();
       await this.#db.nonOrigins.clear();
       await this.#db.baselines.clear();
+      await this.#db.baselines.clear("", "session");
       return;
     }
     try {
@@ -490,9 +491,12 @@ export class WebcatRequestHandler extends RequestHandler {
       for (const key of await this.#db.nonOrigins.values()) {
         if (await forgotten(key)) await this.#db.nonOrigins.delete(key);
       }
-      for (const key of await this.#db.baselines.getKeys()) {
-        if (await forgotten(key as CacheKey<CachePartition>)) {
-          await this.#db.baselines.remove(key);
+      // Private windows keep their baselines in the session area.
+      for (const area of ["local", "session"] as const) {
+        for (const key of await this.#db.baselines.getKeys("", area)) {
+          if (await forgotten(key as CacheKey<CachePartition>)) {
+            await this.#db.baselines.remove(key, area);
+          }
         }
       }
     } catch (error) {

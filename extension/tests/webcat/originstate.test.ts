@@ -911,13 +911,16 @@ describe("OriginState.verifyManifest", () => {
       );
     });
 
-    it("reads but never writes the local area in private windows", async () => {
+    it("neither reads nor writes the local area in private windows", async () => {
       areas.local = { [key()]: { version: "1.0.1", hash: "x" } };
-      expect((await verified("firefox-private")).isFailed()).toBe(true);
-      delete areas.local;
       const s = await verified("firefox-private");
-      expect(areas.local).toBeUndefined();
+      expect(s.isManifestVerified()).toBe(true);
+      expect(Object.keys(areas.local)).toEqual([key()]);
       expect(areas.session[key("firefox-private")].hash).toBe(s.manifestHash);
+      areas.session[key("firefox-private")].version = "1.0.1";
+      expect((await verified("firefox-private")).error?.code).toBe(
+        WebcatErrorCode.Baseline.DOWNGRADE,
+      );
     });
   });
 });
