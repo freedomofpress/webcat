@@ -7,7 +7,7 @@ from common import *
 import canonicaljson
 import hashlib
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     ("cases/testapp", EXPECTED_CSP | {
         "cache-control": "max-age=180"
@@ -28,7 +28,7 @@ def test_in_memory_cache(browser, server: Server, update_server: UpdateServer, e
     res = browser.execute("document.body.textContent")
     assert expected in res
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP | {"cache-control": "max-age=180"}, FRAMEHOST_HOOK),
 ], indirect=["root"])
@@ -59,7 +59,7 @@ def test_cached_workers(browser, server: Server, update_server: UpdateServer, ad
     for expected_log in [LOGENTRY_LOAD_WORKER, LOGENTRY_LOAD_SHAREDWORKER, LOGENTRY_LOAD_WASMWORKER]:
         check.is_in(expected_log, logs)
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/": Hook(open("cases/testapp/index.html", "rb").read(), type="text/html", delay=2),
@@ -91,7 +91,7 @@ def test_cache_eviction(browser: Browser, server: Server, update_server: UpdateS
     res = browser.execute("document.body.textContent")
     assert expected in res
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     ("cases/testapp", EXPECTED_CSP | {
         "cache-control": "max-age=180"

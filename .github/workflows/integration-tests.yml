@@ -38,24 +38,28 @@ jobs:
           - name: Tor Browser (Safest)
             test-filter: tbb_safest
             tor: true
+          - name: Firefox for Android
+            test-filter: android
+            android: true
 
     name: ${{ matrix.name }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: 'true'
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: 'stable'
+          cache: false
 
       - name: Install sigsum
         run: |
@@ -66,12 +70,12 @@ jobs:
         run: npm install -g @freedomofpress/webcat-cli
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
       - name: Install Firefox ${{ matrix.firefox-version }}
-        if: ${{ !matrix.tor }}
+        if: ${{ !matrix.tor && !matrix.android }}
         uses: browser-actions/setup-firefox@v1
         with:
           firefox-version: ${{ matrix.firefox-version }}
@@ -92,6 +96,21 @@ jobs:
           echo "Updating NoScript from ${NOSCRIPT_URL}"
           curl -fsSL "${NOSCRIPT_URL}" -o "$PWD/tor-browser/Browser/distribution/extensions/{73a6fe31-595d-460b-a920-fcc0f8843232}.xpi"
 
+      - name: Set up JDK
+        if: matrix.android
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Firefox for Android and enable KVM
+        if: matrix.android
+        run: |
+          curl -fsSL -o fenix.apk https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-release.latest.mobile.fenix-release/artifacts/public/build/target.x86_64.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
       - name: Set up virtual display and dependencies
         run: |
           sudo apt-get update -qq
@@ -100,15 +119,31 @@ jobs:
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - name: Initialize Firefox profile
-        if: ${{ !matrix.tor }}
+        if: ${{ !matrix.tor && !matrix.android }}
         run: |
           firefox --headless -CreateProfile "default" 2>/dev/null || true
           timeout 5 firefox --headless || true
 
       - name: Run integration tests
+        if: ${{ !matrix.android }}
         run: |
           make test TESTARGS="--addon ${{ matrix.addon || '../dist/webcat-extension-test.zip' }} \
           --headless --reruns 2 --reruns-delay 5 --rerun-except Fatal -k '${{ matrix.test-filter }}'"
+
+      - name: Run integration tests on Android
+        if: matrix.android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            adb install -r fenix.apk
+            make test TESTARGS="--addon ../dist/webcat-extension-test.zip --reruns 2 --reruns-delay 5 --rerun-except Fatal -k android"
 
 
   # Loads every enrolled domain with the extension built from the base commit
@@ -119,17 +154,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 

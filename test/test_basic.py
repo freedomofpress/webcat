@@ -12,6 +12,7 @@ from common import *
 
 @pytest.mark.parametrize("browser, incognito", [
     pytest.param("firefox", False, id="firefox"),
+    pytest.param("android", False, id="android"),
     pytest.param("tbb", True, id="tbb"),
     pytest.param("tbb_safer", True, id="tbb_safer"),
     pytest.param("tbb_safest", True, id="tbb_safest"),
@@ -204,7 +205,7 @@ def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, 
     else:
         assert [] == cache_keys
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/": Hook(open("cases/testapp/index.html", "rb").read(), type="text/html", delay=2),
@@ -233,7 +234,7 @@ def test_multiple_tabs(browser: Browser, server: Server, update_server: UpdateSe
     res = browser.execute("document.body.textContent")
     assert expected in res
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/js/alert.js": Hook(b"alert('hacked');", type="text/javascript"),
@@ -267,6 +268,7 @@ def test_non_enrolled_subresource(browser: Browser, server: Server, update_serve
 
 @pytest.mark.parametrize("browser, incognito", [
     pytest.param("firefox", False, id="firefox"),
+    pytest.param("android", False, id="android"),
     pytest.param("tbb", True, id="tbb"),
     pytest.param("tbb_safer", True, id="tbb_safer"),
 ], indirect=["browser"])
@@ -343,6 +345,7 @@ def test_worker_first_party_without_hooks(browser: Browser, server: Server, upda
 
 @pytest.mark.parametrize("browser, paths_to_wait", [
     pytest.param("firefox", NON_FRAME_PATHS, id="firefox"),
+    pytest.param("android", NON_FRAME_PATHS, id="android"),
     pytest.param("tbb", NON_FRAME_PATHS-SERVICEWORKER_PATHS, id="tbb"),
     pytest.param("tbb_safer", NON_FRAME_PATHS-SERVICEWORKER_PATHS-WASM_PATHS, id="tbb_safer"),
     pytest.param("tbb_safest", NON_FRAME_PATHS-JS_PATHS-WORKER_PATHS-WASM_PATHS, id="tbb_safest")
@@ -393,6 +396,7 @@ def test_delegation(browser: Browser, server: Server, update_server: UpdateServe
 
 @pytest.mark.parametrize("browser, paths_to_wait", [
     pytest.param("firefox", NON_FRAME_PATHS, id="firefox"),
+    pytest.param("android", NON_FRAME_PATHS, id="android"),
     pytest.param("tbb", NON_FRAME_PATHS-SERVICEWORKER_PATHS, id="tbb"),
     pytest.param("tbb_safer", NON_FRAME_PATHS-SERVICEWORKER_PATHS-WASM_PATHS, id="tbb_safer"),
     pytest.param("tbb_safest", NON_FRAME_PATHS-JS_PATHS-WORKER_PATHS-WASM_PATHS, id="tbb_safest")
@@ -456,7 +460,7 @@ def test_version_refresh(browser: Browser, server: Server, update_server: Update
         browser.execute("location.reload()")
     assert expected in browser.execute("document.body.textContent")
 
-@pytest.mark.parametrize("browser", ["firefox"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
@@ -492,7 +496,7 @@ def test_bundle_redirect(browser: Browser, server: Server, update_server: Update
         browser.navigate(server.url(dnsnames[1]))
     assert "Hello!" in browser.execute("document.body.textContent")
 
-@pytest.mark.parametrize("browser", ["firefox"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
@@ -559,7 +563,7 @@ parent.postMessage({ results }, "*");
 </script>""", type="text/html", headers={"content-security-policy": ""}),
 }
 
-@pytest.mark.parametrize("browser", ["firefox"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, OAC_HOOKS),
 ], indirect=["root"])
@@ -610,7 +614,7 @@ def test_same_site_frame_isolation(browser: Browser, server: Server, update_serv
     })
 
 
-@pytest.mark.parametrize("browser", ["firefox"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, {}),
 ], indirect=["root"])

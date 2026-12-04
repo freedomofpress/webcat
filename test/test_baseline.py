@@ -84,7 +84,7 @@ def forget_site(browser: Browser, host):
     }})()""", in_extension=True)
 
 
-@pytest.mark.parametrize("browser", ["firefox"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK),
 ], indirect=["root"])

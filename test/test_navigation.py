@@ -10,7 +10,7 @@ from common import *
 EMBEDDER = b'<!DOCTYPE html><iframe src="https://site1.localhost:8443/race/quiet.html"></iframe>'
 ROUNDS = 6
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
         "/embedder.html": Hook(EMBEDDER, type="text/html", headers={"content-security-policy": "", "cache-control": "max-age=600"}),
@@ -65,7 +65,7 @@ def test_navigation_race(browser: Browser, server: Server, update_server: Update
 # arriving after the frame is gone would pass the frame check against the new
 # top-level document; the worker registry resolves it from the script's own
 # attribution. See the race examples in extension/src/webcat/firstparty.ts.
-@pytest.mark.parametrize("browser", ["firefox", "tbb"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb"], indirect=True)
 @pytest.mark.parametrize("mode", ["fetch", "import", "nested"])
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
