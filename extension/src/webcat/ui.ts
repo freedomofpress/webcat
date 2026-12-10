@@ -4,6 +4,7 @@ import {
   IconOptions,
 } from "../browser/chrome";
 import { NamespacedKVStore } from "../browser/kvstore";
+import { NavigationHandler } from "../browser/navigation";
 import permissions from "../browser/permissions";
 import { RequestDetails } from "../browser/requests";
 import { Database } from "./interfaces/database";
@@ -21,6 +22,8 @@ export class WebcatUI extends BrowserChromeController {
   readonly #warnings: NamespacedKVStore;
 
   #showWarnings = false;
+
+  navigation = new NavigationHandler();
 
   /**
    * @param db The database to load enrollments from.
