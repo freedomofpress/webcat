@@ -167,20 +167,18 @@ describe("validateOrigin", () => {
     vi.mocked(db.getFQDNEnrollment).mockResolvedValue(
       new Uint8Array([1, 2, 3]),
     );
-    await validateOrigin(
-      db,
-      ui,
-      {
-        url: "https://example.com/",
-        tabId: 34,
-        type: "main_frame",
-        state: {
-          isFrame: true,
-        },
+    const details = {
+      url: "https://example.com/",
+      tabId: 34,
+      type: "main_frame",
+      state: {
+        isFrame: true,
       },
-      cfg,
-    );
-    expect(ui.showIcon).toHaveBeenCalledExactlyOnceWith(34);
+    };
+    await validateOrigin(db, ui, details, cfg);
+    expect(ui.showIcon).toHaveBeenCalledExactlyOnceWith(34, {
+      targetDetails: details,
+    });
   });
 
   it("does not call ui.showIcon on sub-frames", async () => {

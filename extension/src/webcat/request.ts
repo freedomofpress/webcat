@@ -50,7 +50,7 @@ export async function validateOrigin(
   }
 
   if (details.type === "main_frame") {
-    ui.showIcon(details.tabId);
+    ui.showIcon(details.tabId, { targetDetails: details });
   }
 
   // See https://github.com/freedomofpress/webcat/issues/1

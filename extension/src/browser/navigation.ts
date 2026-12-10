@@ -32,10 +32,13 @@ export class NavigationHandler {
   }
 
   /**
+   * Resolves the documentId of the top-level document associated with the
+   * request indicated by the details object. Must be called from a blocking
+   * webRequest handler.
+   *
    * @param details
-   * @returns A Promise that resolves to the documentId of the top-level
-   * document associated with the request indicated by the details object, or
-   * undefined if the information is unavailable.
+   * @returns A Promise that resolves to a documentId or undefined if the
+   * information is unavailable.
    */
   async getTopLevelDocumentIdForPendingRequest(
     details: browser.webRequest._OnBeforeRequestDetails,

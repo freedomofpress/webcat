@@ -2,9 +2,9 @@ import {
   BrowserChromeController,
   BrowserChromeControllerConfig,
   IconOptions,
+  TargetOptions,
 } from "../browser/chrome";
 import { NamespacedKVStore } from "../browser/kvstore";
-import { NavigationHandler } from "../browser/navigation";
 import permissions from "../browser/permissions";
 import { RequestDetails } from "../browser/requests";
 import { Database } from "./interfaces/database";
@@ -22,8 +22,6 @@ export class WebcatUI extends BrowserChromeController {
   readonly #warnings: NamespacedKVStore;
 
   #showWarnings = false;
-
-  navigation = new NavigationHandler();
 
   /**
    * @param db The database to load enrollments from.
@@ -59,9 +57,12 @@ export class WebcatUI extends BrowserChromeController {
    * @param tabId The ID of the tab to display the icon in.
    * @param options Icon options.
    */
-  async showIcon(tabId: number, options?: IconOptions) {
+  async showIcon(tabId: number, options?: IconOptions & TargetOptions) {
     if (this.#showWarnings) {
-      await this.showWarningIcon(tabId);
+      await this.showWarningIcon(tabId, {
+        documentId: options?.documentId,
+        targetDetails: options?.targetDetails,
+      });
       return;
     }
     await super.showIcon(tabId, {
@@ -69,6 +70,8 @@ export class WebcatUI extends BrowserChromeController {
       title:
         options?.title ?? browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
       popup: options?.popup,
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
     });
   }
 
@@ -78,7 +81,7 @@ export class WebcatUI extends BrowserChromeController {
    *
    * @param tabId The ID of the tab to display the icon in.
    */
-  async showWarningIcon(tabId: number) {
+  async showWarningIcon(tabId: number, options?: TargetOptions) {
     const warnings = {} as Record<string, { message: string; url?: string }>;
     for (const key of await this.#warnings.getKeys()) {
       warnings[key] = await this.#warnings.get(key);
@@ -91,6 +94,8 @@ export class WebcatUI extends BrowserChromeController {
         name: "popup",
         fragment: new URLSearchParams({ warnings: JSON.stringify(warnings) }),
       },
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
     });
   }
 
@@ -102,9 +107,13 @@ export class WebcatUI extends BrowserChromeController {
    * @param delegation Optional delegation information to include in the title
    *   text.
    */
-  async showOKIcon(tabId: number, delegation?: string) {
+  async showOKIcon(
+    tabId: number,
+    delegation?: string,
+    options?: TargetOptions,
+  ) {
     if (this.#showWarnings) {
-      await this.showWarningIcon(tabId);
+      await this.showWarningIcon(tabId, options);
       return;
     }
     logger.addLog(
@@ -122,6 +131,8 @@ export class WebcatUI extends BrowserChromeController {
     await super.showIcon(tabId, {
       name: "webcat-ok",
       title,
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
     });
   }
 
@@ -131,12 +142,12 @@ export class WebcatUI extends BrowserChromeController {
    *
    * @param tabId The ID of the tab to display the icon in.
    */
-  async showPartialIcon(tabId: number) {
+  async showPartialIcon(tabId: number, options?: TargetOptions) {
     if (tabId < 0) {
       return;
     }
     if (this.#showWarnings) {
-      await this.showWarningIcon(tabId);
+      await this.showWarningIcon(tabId, options);
       return;
     }
     const title = await browser.pageAction.getTitle({ tabId });
@@ -146,6 +157,8 @@ export class WebcatUI extends BrowserChromeController {
     await super.showIcon(tabId, {
       name: "webcat",
       title: browser.i18n.getMessage("WEBCAT_webcatPartiallyVerified"),
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
     });
   }
 
@@ -154,10 +167,12 @@ export class WebcatUI extends BrowserChromeController {
    *
    * @param tabId The ID of the tab to display the icon in.
    */
-  async showErrorIcon(tabId: number) {
+  async showErrorIcon(tabId: number, options?: TargetOptions) {
     await super.showIcon(tabId, {
       name: "webcat-error",
       title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
     });
   }
 
@@ -303,7 +318,7 @@ export class WebcatUI extends BrowserChromeController {
   async #onErrorPageNavigation(
     details: browser.webNavigation._OnCommittedDetails,
   ) {
-    await this.showErrorIcon(details.tabId);
+    await this.showErrorIcon(details.tabId, { documentId: details.documentId });
   }
 
   readonly #onNavigation = async function (
@@ -317,7 +332,7 @@ export class WebcatUI extends BrowserChromeController {
     // If not already showing the error icon, show the warning icon
     const title = await browser.pageAction.getTitle({ tabId: details.tabId });
     if (title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")) {
-      this.showWarningIcon(details.tabId);
+      this.showWarningIcon(details.tabId, { documentId: details.documentId });
     }
   }.bind(this);
 }
