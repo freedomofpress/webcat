@@ -130,6 +130,9 @@ const browser = {
       },
     ]),
     update: vi.fn(),
+    onRemoved: {
+      addListener: vi.fn(),
+    },
   },
   pageAction: {
     getTitle: vi.fn(async (details: { tabId: number }) => {
