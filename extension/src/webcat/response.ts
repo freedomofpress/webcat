@@ -207,18 +207,6 @@ export class ResponseValidator {
         "content-security-policy",
       ]);
     }
-
-    // Step 5: If everything is fine, we can update the icon to the OK state
-    // It's important not do do it for sub_frames, otherwise validating a subresource
-    // would display as if the entire site was verified
-    if (details.type === "main_frame") {
-      this.#ui.showOKIcon(
-        details.tabId,
-        details.state.pendingOrigin.delegation,
-      );
-    } else if (details.type === "sub_frame") {
-      this.#ui.showPartialIcon(details.tabId);
-    }
   }
 
   /** @internal */
@@ -356,6 +344,9 @@ export class ResponseValidator {
     if (!originState) {
       throw new Error("missing pendingOrigin in request state");
     }
+
+    const topLevelDocumentId =
+      this.#ui.navigation.getTopLevelDocumentIdForPendingRequest(details);
 
     let manifest!: Manifest;
     const filter = browser.webRequest.filterResponseData(details.requestId);
@@ -526,6 +517,15 @@ export class ResponseValidator {
       // close() ensures that nothing can be added afterwards; disconnect() just stops the filter and not the response
       // see https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/StreamFilter
       if (!finish(blob)) return;
+
+      const observedDocumentId =
+        this.#ui.navigation.getTopLevelDocumentIdForTab(details.tabId);
+      const expectedDocumentId = await topLevelDocumentId;
+      if (expectedDocumentId !== observedDocumentId) {
+        // The tab already navigated away; nothing else to do here.
+        return;
+      }
+
       if (details.type === "main_frame") {
         this.#ui.showOKIcon(details.tabId, originState.delegation);
       } else if (details.type === "sub_frame") {

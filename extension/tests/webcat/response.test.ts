@@ -109,10 +109,6 @@ describe("ResponseValidator.validateHeaders", () => {
     expect(
       details.state.pendingOrigin.verifyCSP,
     ).toHaveBeenCalledExactlyOnceWith("policy", "/");
-    expect(ui.showOKIcon).toHaveBeenCalledExactlyOnceWith(
-      details.tabId,
-      undefined,
-    );
   });
 
   it("shows the partial icon for a sub_frame", async () => {
@@ -122,8 +118,6 @@ describe("ResponseValidator.validateHeaders", () => {
     details.type = "sub_frame";
     const result = await rv.validateHeaders(details);
     expect(result).toBeUndefined();
-    expect(ui.showOKIcon).not.toHaveBeenCalled();
-    expect(ui.showPartialIcon).toHaveBeenCalledExactlyOnceWith(details.tabId);
   });
 
   it("verifies the enrollment and manifest when in the request_sent state", async () => {
@@ -142,10 +136,6 @@ describe("ResponseValidator.validateHeaders", () => {
     expect(
       details.state.pendingOrigin.verifyCSP,
     ).toHaveBeenCalledExactlyOnceWith("policy", "/");
-    expect(ui.showOKIcon).toHaveBeenCalledExactlyOnceWith(
-      details.tabId,
-      undefined,
-    );
   });
 
   it("accepts an enrollment in a header", async () => {
@@ -167,10 +157,6 @@ describe("ResponseValidator.validateHeaders", () => {
     expect(
       details.state.pendingOrigin.verifyCSP,
     ).toHaveBeenCalledExactlyOnceWith("policy", "/");
-    expect(ui.showOKIcon).toHaveBeenCalledExactlyOnceWith(
-      details.tabId,
-      undefined,
-    );
   });
 
   it("returns an error on a bad enrollment header", async () => {
@@ -419,6 +405,10 @@ describe("ResponseValidator.validateContent", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ui = {
+      navigation: {
+        getTopLevelDocumentIdForPendingRequest: vi.fn(),
+        getTopLevelDocumentIdForTab: vi.fn(),
+      },
       showErrorPage: vi.fn(),
       showOKIcon: vi.fn(),
       showPartialIcon: vi.fn(),

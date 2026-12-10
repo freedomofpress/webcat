@@ -5,6 +5,13 @@ declare namespace browser.webRequest {
   }
   interface _OnBeforeRequestDetails {
     frameAncestors?: { url: string; frameId: number }[];
+    documentId?: string;
+  }
+}
+
+declare namespace browser.webNavigation {
+  interface _OnCommittedDetails {
+    documentId: string;
   }
 }
 
