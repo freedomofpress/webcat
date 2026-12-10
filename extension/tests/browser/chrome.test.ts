@@ -31,6 +31,14 @@ vi.stubGlobal("browser", {
   },
   tabs: {
     update: mockUpdate,
+    onRemoved: {
+      addListener: vi.fn(),
+    },
+  },
+  webNavigation: {
+    onCommitted: {
+      addListener: vi.fn(),
+    },
   },
 });
 

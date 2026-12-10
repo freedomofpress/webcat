@@ -1,3 +1,4 @@
+import { NavigationHandler } from "./navigation";
 import permissions from "./permissions";
 
 /** Properties passed to {@link PathTemplate} functions. */
@@ -27,6 +28,17 @@ export type IconOptions = {
     fragment?: string | URLSearchParams;
   };
 };
+
+/** @internal @inline */
+export interface TargetOptions {
+  /** The target document ID. */
+  documentId?: string;
+  /**
+   * A webRequest details object corresponding to the target. May only be set
+   * when the caller is a blocking webRequest handler.
+   */
+  targetDetails?: browser.webRequest._OnBeforeRequestDetails;
+}
 
 /** @internal @inline */
 export type BrowserChromeControllerConfig = {
@@ -59,6 +71,8 @@ export class BrowserChromeController {
       // Keep using the portable form of tabs.update.
     },
   );
+
+  navigation = new NavigationHandler();
 
   constructor(config: BrowserChromeControllerConfig) {
     this.#iconPaths = config.iconPaths;
@@ -95,8 +109,19 @@ export class BrowserChromeController {
    * @param tabId The ID of the tab to display the icon in.
    * @param options
    */
-  async showIcon(tabId: number, options?: IconOptions) {
+  async showIcon(tabId: number, options?: IconOptions & TargetOptions) {
     if (tabId < 0) {
+      return;
+    }
+    if (options?.documentId) {
+      const documentId = this.navigation.getTopLevelDocumentIdForTab(tabId);
+      if (options.documentId !== documentId) return;
+    } else if (options?.targetDetails) {
+      const documentId =
+        await this.navigation.getTopLevelDocumentIdForPendingRequest(
+          options.targetDetails,
+        );
+      await this.showIcon(tabId, { ...options, documentId });
       return;
     }
     if (options?.title) {
