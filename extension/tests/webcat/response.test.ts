@@ -648,6 +648,8 @@ describe("ResponseValidator.validateContent", () => {
     await filter.onstop?.();
     expect(filter.write).toHaveBeenCalledExactlyOnceWith(data);
     expect(ui.showOKIcon).not.toHaveBeenCalled();
-    expect(ui.showPartialIcon).toHaveBeenCalledExactlyOnceWith(123);
+    expect(ui.showPartialIcon).toHaveBeenCalledExactlyOnceWith(123, {
+      documentId: undefined,
+    });
   });
 });

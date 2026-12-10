@@ -517,19 +517,14 @@ export class ResponseValidator {
       // close() ensures that nothing can be added afterwards; disconnect() just stops the filter and not the response
       // see https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/StreamFilter
       if (!finish(blob)) return;
-
-      const observedDocumentId =
-        this.#ui.navigation.getTopLevelDocumentIdForTab(details.tabId);
-      const expectedDocumentId = await topLevelDocumentId;
-      if (expectedDocumentId !== observedDocumentId) {
-        // The tab already navigated away; nothing else to do here.
-        return;
-      }
-
       if (details.type === "main_frame") {
-        this.#ui.showOKIcon(details.tabId, originState.delegation);
+        this.#ui.showOKIcon(details.tabId, originState.delegation, {
+          documentId: await topLevelDocumentId,
+        });
       } else if (details.type === "sub_frame") {
-        this.#ui.showPartialIcon(details.tabId);
+        this.#ui.showPartialIcon(details.tabId, {
+          documentId: await topLevelDocumentId,
+        });
       }
       // Redirect the main frame to an error page
     };
