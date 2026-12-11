@@ -82,16 +82,28 @@ export class WebcatRequestHandler extends RequestHandler {
     this.#workers = new WorkerRegistry(db.namespace("workers"));
     this.addEventListener("beforerequest", this.#guarded(this.#onRequest));
     this.addEventListener("headersreceived", this.#guarded(this.#onHeaders));
-    browser.windows.onRemoved.addListener(this.#onWindowClosed.bind(this));
-    browser.history.onVisitRemoved.addListener(this.#onVisitRemoved.bind(this));
-    // History may have been cleared while the extension was not running.
-    void this.#onVisitRemoved({ allHistory: false, urls: [] });
+    // Firefox for Android has no history API: there, nothing browsing-derived
+    // is persisted (see OriginState.verifyBaseline), so there is nothing to purge.
+    if (browser.history) {
+      browser.history.onVisitRemoved.addListener(
+        this.#onVisitRemoved.bind(this),
+      );
+      // History may have been cleared while the extension was not running.
+      void this.#onVisitRemoved({ allHistory: false, urls: [] });
+    }
     browser.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
       if (frameId === 0) void this.#workers.navigated(tabId);
     });
     browser.tabs.onRemoved.addListener(
       (tabId) => void this.#workers.forget(tabId),
     );
+    // Firefox for Android has no windows API either, so there the private
+    // session is over once its last tab closes
+    if (browser.windows) {
+      browser.windows.onRemoved.addListener(this.#onWindowClosed.bind(this));
+    } else {
+      browser.tabs.onRemoved.addListener(this.#onTabClosed.bind(this));
+    }
 
     // Block requests until first bind
     this.#mutex.acquire(this.#bindLock);
@@ -511,20 +523,52 @@ export class WebcatRequestHandler extends RequestHandler {
   }
 
   async #onWindowClosed() {
-    // Handle incognito sessions ending
     const windows = await browser.windows.getAll();
-    if (windows.filter((win) => win.incognito).length === 0) {
-      for (const key of await this.#db.origins.keys()) {
-        if (isInPartition(key, { cookieStoreId: "firefox-private" })) {
-          this.#db.origins.delete(key);
-        }
+    if (!windows.some((win) => win.incognito)) await this.#forgetPrivate();
+  }
+
+  // Tabs already reported removed can still show up in tabs.query for a
+  // moment, so they are remembered until they drop out of the listing
+  #removedTabs = new Set<number>();
+
+  async #onTabClosed(tabId: number) {
+    this.#removedTabs.add(tabId);
+    const tabs = await browser.tabs.query({});
+    const listed = new Set(tabs.map((tab) => tab.id));
+    for (const id of this.#removedTabs) {
+      if (!listed.has(id)) this.#removedTabs.delete(id);
+    }
+    if (
+      tabs.some(
+        (tab) => tab.incognito && !this.#removedTabs.has(tab.id as number),
+      )
+    ) {
+      return;
+    }
+    await this.#forgetPrivate();
+  }
+
+  async #forgetPrivate() {
+    for (const key of await this.#db.origins.keys()) {
+      if (isInPartition(key, { cookieStoreId: "firefox-private" })) {
+        await this.#db.origins.delete(key);
       }
-      for (const value of await this.#db.nonOrigins.values()) {
-        if (isInPartition(value, { cookieStoreId: "firefox-private" })) {
-          this.#db.nonOrigins.delete(value);
-        }
+    }
+    for (const value of await this.#db.nonOrigins.values()) {
+      if (isInPartition(value, { cookieStoreId: "firefox-private" })) {
+        await this.#db.nonOrigins.delete(value);
       }
-      await this.#db.baselines.clear("", "session");
+    }
+    // Only the private baselines: on Android every baseline is in the
+    // session area
+    for (const key of await this.#db.baselines.getKeys("", "session")) {
+      if (
+        isInPartition(key as CacheKey<CachePartition>, {
+          cookieStoreId: "firefox-private",
+        })
+      ) {
+        await this.#db.baselines.remove(key, "session");
+      }
     }
   }
 }
