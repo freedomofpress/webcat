@@ -45,6 +45,19 @@ cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k fi
 cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k tor
 ```
 
+### Android
+
+The `android` cases drive Firefox for Android over adb on the one running
+emulator, which must accept `adb root` (a `google_apis` image, not
+`google_apis_playstore`) so the harness can seed the profile. Mozilla publishes
+the release APK at
+`https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-release.latest.mobile.fenix-release/artifacts/public/build/target.<abi>.apk`.
+Install it with `adb install`, then:
+
+```bash
+cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k android
+```
+
 ### Running a specific test
 
 ```bash
