@@ -120,6 +120,29 @@ describe("BrowserChromeController", () => {
     });
   });
 
+  it("omits loadReplace on Android", async () => {
+    const { navigator } = globalThis;
+    vi.stubGlobal("navigator", {
+      userAgent:
+        "Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0",
+    });
+    vi.resetModules();
+    try {
+      const { BrowserChromeController } =
+        await import("../../src/browser/chrome");
+      const android = new BrowserChromeController({ iconPaths, pagePaths });
+      pagePaths.mockImplementationOnce(({ name }) => `${name}-page.html`);
+      await expect(
+        android.loadPage(321, "settings", { replace: true }),
+      ).resolves.toBeUndefined();
+    } finally {
+      vi.stubGlobal("navigator", navigator);
+    }
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith(321, {
+      url: "moz-extension://3a3a9fbd-c94e-42b7-b590-a5842e2c4ed8/settings-page.html",
+    });
+  });
+
   it("doesn't throw when loading a page to an invalid tabId", async () => {
     await expect(bcc.loadPage(-1, "settings")).resolves.toBeUndefined();
     expect(mockUpdate).not.toHaveBeenCalled();

@@ -21,6 +21,9 @@ const mockGetURL = vi.fn();
 const mockAddOnConnect = vi.fn();
 const mockAddOnRemoved = vi.fn();
 const mockAddOnVisitRemoved = vi.fn();
+const mockTabsQuery = vi.fn();
+const mockAddOnWindowRemoved = vi.fn();
+const mockWindowsGetAll = vi.fn();
 // Remaining history: items whose URL contains the searched text
 const mockHistorySearch = vi.fn(async ({ text }: { text: string }) =>
   history.filter((url) => url.includes(text)).map((url) => ({ url })),
@@ -70,8 +73,9 @@ vi.stubGlobal("browser", {
   },
   windows: {
     onRemoved: {
-      addListener: mockAddOnRemoved,
+      addListener: mockAddOnWindowRemoved,
     },
+    getAll: mockWindowsGetAll,
   },
   history: {
     onVisitRemoved: {
@@ -114,8 +118,9 @@ vi.stubGlobal("browser", {
   },
   tabs: {
     update: vi.fn().mockResolvedValue({}),
+    query: mockTabsQuery,
     onRemoved: {
-      addListener: vi.fn(),
+      addListener: mockAddOnRemoved,
     },
   },
 });
@@ -289,6 +294,94 @@ describe("WebcatRequestHandler", () => {
     expect(await db.origins.keys()).toEqual([]);
     expect(await db.nonOrigins.values()).toEqual([]);
     expect(clearBaselines).toHaveBeenCalledWith("", "session");
+  });
+
+  const seedPrivate = async (db: WebcatDatabase) => {
+    const key = (cookieStoreId: string) =>
+      CacheKey("a.example", { firstParty: "https://a.example", cookieStoreId });
+    const normal = key("firefox-default");
+    const priv = key("firefox-private");
+    for (const k of [normal, priv]) {
+      await db.origins.set(k, {} as never);
+      await db.nonOrigins.add(k);
+    }
+    // As on Android, a normal baseline shares the session area
+    vi.spyOn(db.baselines, "getKeys").mockImplementation(async (_, area) =>
+      area === "session" ? [normal, priv] : [],
+    );
+    const removeBaseline = vi
+      .spyOn(db.baselines, "remove")
+      .mockResolvedValue(undefined);
+    return { normal, priv, removeBaseline };
+  };
+
+  it("forgets private-window state once the last private window closes", async () => {
+    const db = new WebcatDatabase(defaults);
+    const ui = new WebcatUI(db, db.namespace("ui"), defaults);
+    new WebcatRequestHandler(db, ui, defaults);
+    const onWindowRemoved = mockAddOnWindowRemoved.mock.calls.at(-1)![0];
+    const onTabRemoved = mockAddOnRemoved.mock.calls.at(-1)![0];
+    const { normal, priv, removeBaseline } = await seedPrivate(db);
+
+    // Tabs closing do not count while the windows API is there
+    const queries = mockTabsQuery.mock.calls.length;
+    await onTabRemoved(1);
+    expect(mockTabsQuery.mock.calls.length).toBe(queries);
+
+    mockWindowsGetAll.mockResolvedValue([{ incognito: true }]);
+    await onWindowRemoved(1);
+    expect(await db.origins.keys()).toEqual([normal, priv]);
+
+    mockWindowsGetAll.mockResolvedValue([{ incognito: false }]);
+    await onWindowRemoved(2);
+    expect(await db.origins.keys()).toEqual([normal]);
+    expect(await db.nonOrigins.values()).toEqual([normal]);
+    expect(removeBaseline).toHaveBeenCalledExactlyOnceWith(priv, "session");
+  });
+
+  it("forgets private-window state once the last private tab closes without the windows API", async () => {
+    const { windows } = browser;
+    Reflect.deleteProperty(browser, "windows");
+    const db = new WebcatDatabase(defaults);
+    const ui = new WebcatUI(db, db.namespace("ui"), defaults);
+    try {
+      new WebcatRequestHandler(db, ui, defaults);
+    } finally {
+      Object.assign(browser, { windows });
+    }
+    const onTabRemoved = mockAddOnRemoved.mock.calls.at(-1)![0];
+    const { normal, priv, removeBaseline } = await seedPrivate(db);
+
+    // Another private tab remains: nothing goes
+    mockTabsQuery.mockResolvedValue([
+      { id: 1, incognito: true },
+      { id: 2, incognito: true },
+      { id: 3, incognito: false },
+    ]);
+    await onTabRemoved(1);
+    expect(await db.origins.keys()).toEqual([normal, priv]);
+    expect(removeBaseline).not.toHaveBeenCalled();
+
+    // The window closes: both private tabs are still listed when the second
+    // one is reported removed, and it was the last private one
+    await onTabRemoved(2);
+    expect(await db.origins.keys()).toEqual([normal]);
+    expect(await db.nonOrigins.values()).toEqual([normal]);
+    expect(removeBaseline).toHaveBeenCalledExactlyOnceWith(priv, "session");
+  });
+
+  it("starts without the history API", async () => {
+    const { history } = browser;
+    const listeners = mockAddOnVisitRemoved.mock.calls.length;
+    Reflect.deleteProperty(browser, "history");
+    try {
+      const db = new WebcatDatabase(defaults);
+      const ui = new WebcatUI(db, db.namespace("ui"), defaults);
+      new WebcatRequestHandler(db, ui, defaults);
+    } finally {
+      Object.assign(browser, { history });
+    }
+    expect(mockAddOnVisitRemoved.mock.calls.length).toBe(listeners);
   });
 
   it("records a worker script's first party before its body is released", async () => {
