@@ -1,5 +1,9 @@
 import permissions from "./permissions";
 
+// Firefox for Android rejects the loadReplace property of tabs.update,
+// even when false, so the error page cannot replace the current entry there
+const onAndroid = navigator.userAgent.includes("Android");
+
 /** Properties passed to {@link PathTemplate} functions. */
 export type PathTemplateProperties = {
   /** The name of the resource. */
@@ -132,9 +136,14 @@ export class BrowserChromeController {
     if (tabId < 0) {
       return;
     }
-    await browser.tabs.update(tabId, {
-      url: this.getPageURL(name, options),
-      loadReplace: options?.replace ?? false,
-    });
+    const url = this.getPageURL(name, options);
+    // Navigate before awaiting anything. If the request's cancel is
+    // processed first, Gecko records the cancelled response's missing
+    // Origin-Agent-Cluster header as this origin's keying for the browsing
+    // context group, and later same-origin documents lose origin keying.
+    await browser.tabs.update(
+      tabId,
+      onAndroid ? { url } : { url, loadReplace: options?.replace ?? false },
+    );
   }
 }
