@@ -7,7 +7,7 @@ from common import *
 import canonicaljson
 import hashlib
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     ("cases/testapp", EXPECTED_CSP | {
         "cache-control": "max-age=180"
@@ -25,10 +25,10 @@ def test_in_memory_cache(browser, server: Server, update_server: UpdateServer, e
     update_server.wait_for_update()
     browser.navigate(f'{server.url()}/console_log.png')
     sleep(2) # loading from cache, so can't use server.wait_for
-    res = browser.execute("document.body.textContent")
+    res = browser.page_text(expected)
     assert expected in res
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP | {"cache-control": "max-age=180"}, FRAMEHOST_HOOK),
 ], indirect=["root"])
@@ -53,13 +53,13 @@ def test_cached_workers(browser, server: Server, update_server: UpdateServer, ad
     sleep(4) # loading from cache, so can't use server.wait_for
     refetched = {path for path in WORKER_PATHS if Server._counts.get(path, 0) > counts[path]}
     assert refetched != WORKER_PATHS, "no worker script was served from cache"
-    res = browser.execute("document.body.textContent")
+    res = browser.page_text("Hello!")
     assert "Hello!" in res
     logs = json.loads(browser.execute("JSON.stringify(window.capture?.logs || [])"))
     for expected_log in [LOGENTRY_LOAD_WORKER, LOGENTRY_LOAD_SHAREDWORKER, LOGENTRY_LOAD_WASMWORKER]:
         check.is_in(expected_log, logs)
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/": Hook(open("cases/testapp/index.html", "rb").read(), type="text/html", delay=2),
@@ -88,10 +88,10 @@ def test_cache_eviction(browser: Browser, server: Server, update_server: UpdateS
     # page follows the second mismatch
     with server.wait_for({"/js/alert.js"}):
         pass
-    res = browser.execute("document.body.textContent")
+    res = browser.page_text(expected)
     assert expected in res
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     ("cases/testapp", EXPECTED_CSP | {
         "cache-control": "max-age=180"
@@ -123,5 +123,5 @@ def test_in_memory_cache_on_update(browser, server: Server, update_server: Updat
     server.hooks["/console_log.png"] = WEBCAT_ICON
     with server.wait_for({"/console_log.png"}):
         browser.navigate(f'{server.url(non_enrolled_dnsnames[0])}/console_log.png')
-    res = browser.execute("document.body.textContent")
+    res = browser.page_text(expected)
     assert expected in res

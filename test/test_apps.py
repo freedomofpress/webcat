@@ -3,7 +3,7 @@ from helpers import Server, Hook, UpdateServer
 from pytest_check import check
 from common import *
 
-@pytest.mark.parametrize("browser", ["firefox", "tbb", "tbb_safer"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer"], indirect=True)
 @pytest.mark.parametrize("config_path, bundle_path, root, headers, hooks", [pytest.param(
     "cases/drawio/webcat.config.json",
     "cases/drawio/.well-known/webcat/bundle.json",

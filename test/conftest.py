@@ -6,7 +6,7 @@ import canonicaljson
 import hashlib
 import logging
 
-from helpers import Browser, UpdateServer, Server, TorBrowser, generate_ssl_cert
+from helpers import Browser, UpdateServer, Server, TorBrowser, AndroidBrowser, generate_ssl_cert
 from sigsum import BundleGenerator
 from pytest_benchmark.fixture import BenchmarkFixture
 
@@ -51,8 +51,16 @@ _tbb_safest_skips = {
     "non_enrolled_loads_enrolled_subresource_test": "JavaScript fully disabled at this security level",
     "corrupted_js_with_cache_eviction_test": "JavaScript fully disabled at this security level",
 }
+_android_skips = {
+    # The opener loads a same-origin page that WEBCAT cancels while the popup's
+    # document is still pending. Fenix records the cancelled response's missing
+    # Origin-Agent-Cluster header as the origin's keying, so the popup is blocked
+    # with ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE rather than the file mismatch.
+    "corrupted_js_with_induced_error_test": "Fenix denies the popup an origin-keyed agent cluster",
+}
 _browser_skips = {
     "firefox": _firefox_skips,
+    "android": {**_firefox_skips, **_android_skips},
     "tbb": {**_firefox_skips, **_tbb_skips},
     "tbb_safer": {**_tbb_skips, **_tbb_safer_skips},
     "tbb_safest": {**_tbb_skips, **_tbb_safer_skips, **_tbb_safest_skips},
@@ -174,6 +182,8 @@ def browser(request, ssl_cert, server, dnsnames, non_enrolled_dnsnames):
     cert_path, _ = ssl_cert
     if request.param == "firefox":
         b = Browser()
+    elif request.param == "android":
+        b = AndroidBrowser()
     elif request.param == "tbb":
         b = TorBrowser(allowed_addons=["webcat@freedom.press"])
     elif request.param == "tbb_safer":

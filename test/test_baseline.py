@@ -84,6 +84,7 @@ def forget_site(browser: Browser, host):
     }})()""", in_extension=True)
 
 
+# Android has no history API and keeps no persistent baseline.
 @pytest.mark.parametrize("browser", ["firefox"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK),
