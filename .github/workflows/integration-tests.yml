@@ -38,6 +38,9 @@ jobs:
           - name: Tor Browser (Safest)
             test-filter: tbb_safest
             tor: true
+          - name: Firefox for Android
+            test-filter: android
+            android: true
 
     name: ${{ matrix.name }}
 
@@ -71,7 +74,7 @@ jobs:
           python-version: '3.x'
 
       - name: Install Firefox ${{ matrix.firefox-version }}
-        if: ${{ !matrix.tor }}
+        if: ${{ !matrix.tor && !matrix.android }}
         uses: browser-actions/setup-firefox@v1
         with:
           firefox-version: ${{ matrix.firefox-version }}
@@ -92,6 +95,47 @@ jobs:
           echo "Updating NoScript from ${NOSCRIPT_URL}"
           curl -fsSL "${NOSCRIPT_URL}" -o "$PWD/tor-browser/Browser/distribution/extensions/{73a6fe31-595d-460b-a920-fcc0f8843232}.xpi"
 
+      - name: Set up JDK
+        if: matrix.android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Firefox for Android and enable KVM
+        if: matrix.android
+        run: |
+          curl -fsSL -o fenix.apk https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-release.latest.mobile.fenix-release/artifacts/public/build/target.x86_64.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The AVD and its boot snapshot are cached, so a run only creates
+      # the device and cold-boots it when the image changes
+      - name: Cache the Android virtual device
+        if: matrix.android
+        id: avd-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api35-google_apis-x86_64
+
+      - name: Create the Android virtual device and its boot snapshot
+        if: matrix.android && steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          force-avd-creation: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: false
+          script: echo "Boot snapshot saved for caching"
+
       - name: Set up virtual display and dependencies
         run: |
           sudo apt-get update -qq
@@ -100,15 +144,32 @@ jobs:
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       - name: Initialize Firefox profile
-        if: ${{ !matrix.tor }}
+        if: ${{ !matrix.tor && !matrix.android }}
         run: |
           firefox --headless -CreateProfile "default" 2>/dev/null || true
           timeout 5 firefox --headless || true
 
       - name: Run integration tests
+        if: ${{ !matrix.android }}
         run: |
           make test TESTARGS="--addon ${{ matrix.addon || '../dist/webcat-extension-test.zip' }} \
           --headless --reruns 2 --reruns-delay 5 --rerun-except Fatal -k '${{ matrix.test-filter }}'"
+
+      - name: Run integration tests on Android
+        if: matrix.android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          force-avd-creation: false
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          script: |
+            adb install -r fenix.apk
+            make test TESTARGS="--addon ../dist/webcat-extension-test.zip --reruns 2 --reruns-delay 5 --rerun-except Fatal -k android"
 
 
   # Loads every enrolled domain with the extension built from the base commit
