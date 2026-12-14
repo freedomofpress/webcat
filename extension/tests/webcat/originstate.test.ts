@@ -102,6 +102,7 @@ vi.mock("../../src/webcat/validators", async () => {
 });
 
 vi.stubGlobal("fetch", vi.fn());
+vi.stubGlobal("browser", { history: {} });
 
 function makeDummyFetcher(): BundleFetcher {
   return new BundleFetcher("https://example.com", defaults);
@@ -909,6 +910,17 @@ describe("OriginState.verifyManifest", () => {
       expect(Object.keys(areas.local).sort()).toEqual(
         [key(), key(undefined, other), key("firefox-container-2")].sort(),
       );
+    });
+
+    it("uses only the session area without the history API", async () => {
+      vi.stubGlobal("browser", {});
+      try {
+        const s = await verified();
+        expect(areas.local).toBeUndefined();
+        expect(areas.session[key()].hash).toBe(s.manifestHash);
+      } finally {
+        vi.stubGlobal("browser", { history: {} });
+      }
     });
 
     it("neither reads nor writes the local area in private windows", async () => {

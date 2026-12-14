@@ -442,8 +442,10 @@ export class OriginState implements IOriginState {
     const partition = this.#cachePartition;
     const isPrivate = partition.cookieStoreId === "firefox-private";
     const key = CacheKey(fqdn, partition);
-    const area = isPrivate ? "session" : "local";
     // Like HSTS in Firefox, private windows never read persisted state.
+    // Firefox for Android has no history API, so a deletion by the user is not
+    // observable and baselines cannot be kept persistently there.
+    const area = isPrivate || !browser.history ? "session" : "local";
     const own: Seen | undefined = await this.#db.baselines.get(key, area);
     if (own) {
       if (isNewerSemver(own.version, version)) {
