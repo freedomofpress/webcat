@@ -81,6 +81,7 @@ export class NavigationHandler extends EventTarget {
     this: NavigationHandler,
     details: browser.webNavigation._OnCommittedDetails,
   ) {
+    if (details.frameId !== 0) return;
     this.#documentIds.set(details.tabId, details.documentId);
     this.dispatchEvent(new NavigationEvent(details.tabId));
     const { resolve } = this.#documentIdResolvers.get(details.tabId) ?? {};
