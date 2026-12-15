@@ -71,6 +71,9 @@ export class BrowserChromeController {
   constructor(config: BrowserChromeControllerConfig) {
     this.#iconPaths = config.iconPaths;
     this.#pagePaths = config.pagePaths;
+    this.navigation.addEventListener("navigate", (event) => {
+      this.resetIcon(event.tabId);
+    });
   }
 
   /**

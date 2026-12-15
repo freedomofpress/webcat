@@ -1,23 +1,37 @@
 import permissions from "./permissions";
 
+export class NavigationEvent extends Event {
+  constructor(public tabId: number) {
+    super("navigate");
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
+export interface NavigationHandler extends EventTarget {
+  addEventListener: EventTarget["addEventListener"] &
+    ((type: "navigate", callback: (event: NavigationEvent) => void) => void);
+}
+
 /**
  * Tracks the navigation state of tabs. The stored state is ephemeral, not
  * persisted across across background script reloads.
  */
 @permissions.require("tabs")
 @permissions.require("webNavigation")
-export class NavigationHandler {
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
+export class NavigationHandler extends EventTarget {
   #documentIds = new Map<number, string>();
   #documentIdResolvers = new Map<
     number,
     {
       promise: Promise<[id: string, url: string]>;
       resolve: (result: [id: string, url: string]) => void;
-      reject: () => void;
+      reject: (error: Error) => void;
     }
   >();
 
   constructor() {
+    super();
     browser.webNavigation.onCommitted.addListener(this.#onCommitted);
     browser.tabs.onRemoved.addListener(this.#onTabClosed);
   }
@@ -60,6 +74,7 @@ export class NavigationHandler {
     if (url === details.url) {
       return id;
     }
+    throw new Error("navigation skipped");
   }
 
   readonly #onCommitted = function (
@@ -67,6 +82,7 @@ export class NavigationHandler {
     details: browser.webNavigation._OnCommittedDetails,
   ) {
     this.#documentIds.set(details.tabId, details.documentId);
+    this.dispatchEvent(new NavigationEvent(details.tabId));
     const { resolve } = this.#documentIdResolvers.get(details.tabId) ?? {};
     if (resolve) {
       resolve([details.documentId, details.url]);
@@ -77,7 +93,7 @@ export class NavigationHandler {
   readonly #onTabClosed = function (this: NavigationHandler, tabId: number) {
     const { reject } = this.#documentIdResolvers.get(tabId) ?? {};
     if (reject) {
-      reject();
+      reject(new Error("tab closed"));
       this.#documentIdResolvers.delete(tabId);
     }
     this.#documentIds.delete(tabId);
