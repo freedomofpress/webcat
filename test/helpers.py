@@ -70,6 +70,9 @@ def kill_tree(proc, timeout=10):
         except psutil.NoSuchProcess:
             pass
 
+class Fatal(Exception):
+    """A test failure that must not be retried."""
+
 class Browser:
     # geckordp profile creation takes ~15s; do it once and clone per browser
     _template_profiles: dict = {}
@@ -310,15 +313,17 @@ class Browser:
                 logging.warning("evaluation timed out, retrying on the current target")
                 sleep(1)
 
-    def page_text(self, expected, timeout=10):
-        """Polls the body text until it contains expected and returns it, or
-        returns the last read after timeout. The extension may still be replacing
-        the page with the error page when a test first looks."""
+    def assert_page_text(self, expected, timeout=10):
+        """Wait for the expected body text while the extension replaces the page."""
         deadline = monotonic() + timeout
         while True:
             text = self.execute("document.body?.textContent ?? ''")
-            if expected in text or monotonic() > deadline:
-                return text
+            if "__WEBCAT_" in text:
+                raise Fatal(f"Marker leaked to response content: {text}")
+            if expected in text:
+                return
+            if monotonic() >= deadline:
+                raise AssertionError(f"Expected {expected!r} in page text, got {text!r}")
             sleep(0.5)
 
     def evaluate_js_sync(self, console_actor_id, code, timeout=10):
@@ -415,7 +420,7 @@ class TorBrowser(Browser):
             with open(self.profile_path.joinpath("extension-preferences.json"), "w") as file:
                 json.dump(prefs, file)
 
-class AndroidBrowser(Browser):
+class FenixBrowser(Browser):
     """Firefox for Android on a rooted emulator (a google_apis image, where
     `adb root` works) so its profile and preferences can be seeded before the
     first start. The host test servers are reached through `adb reverse`, the

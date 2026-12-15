@@ -99,6 +99,7 @@ const browser = {
     }),
   },
   runtime: {
+    getPlatformInfo: async () => ({ os: "linux" }),
     getURL: vi.fn((path: string) => `moz-extension://webcat/${path}`),
   },
   tabs: {

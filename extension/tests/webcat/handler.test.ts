@@ -18,6 +18,7 @@ const mockStorageGet = vi.fn().mockResolvedValue({});
 const mockStorageSet = vi.fn();
 const mockAddOnCommitted = vi.fn();
 const mockGetURL = vi.fn();
+const mockGetPlatformInfo = vi.fn(async () => ({ os: "linux" }));
 const mockAddOnConnect = vi.fn();
 const mockAddOnRemoved = vi.fn();
 const mockAddOnVisitRemoved = vi.fn();
@@ -66,6 +67,7 @@ vi.stubGlobal("browser", {
     getAllFrames: mockGetAllFrames,
   },
   runtime: {
+    getPlatformInfo: mockGetPlatformInfo,
     getURL: mockGetURL,
     onConnect: {
       addListener: mockAddOnConnect,
@@ -312,7 +314,7 @@ describe("WebcatRequestHandler", () => {
       await db.origins.set(k, {} as never);
       await db.nonOrigins.add(k);
     }
-    // As on Android, a normal baseline shares the session area
+    // As on Fenix, a normal baseline shares the session area
     vi.spyOn(db.baselines, "getKeys").mockImplementation(async (_, area) =>
       area === "session" ? [normal, priv] : [],
     );
@@ -530,5 +532,21 @@ describe("WebcatRequestHandler", () => {
     wrh.dispatchEvent(event);
 
     await expect(event.ready()).resolves.toMatchObject({ cancel: true });
+  });
+
+  it("waits for the platform lookup on first bind", async () => {
+    const platform = Promise.withResolvers<{ os: string }>();
+    mockGetPlatformInfo.mockReturnValueOnce(platform.promise);
+    const db = new WebcatDatabase(defaults);
+    const ui = new WebcatUI(db, db.namespace("ui"), defaults);
+    const wrh = new WebcatRequestHandler(db, ui, defaults);
+    const bound = vi.fn();
+    const binding = wrh.bind(["example.com"]).then(bound);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(bound).not.toHaveBeenCalled();
+    platform.resolve({ os: "android" });
+    await binding;
+    expect(bound).toHaveBeenCalledOnce();
   });
 });

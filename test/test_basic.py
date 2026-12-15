@@ -12,7 +12,7 @@ from common import *
 
 @pytest.mark.parametrize("browser, incognito", [
     pytest.param("firefox", False, id="firefox"),
-    pytest.param("android", False, id="android"),
+    pytest.param("fenix", False, id="fenix"),
     pytest.param("tbb", True, id="tbb"),
     pytest.param("tbb_safer", True, id="tbb_safer"),
     pytest.param("tbb_safest", True, id="tbb_safest"),
@@ -173,10 +173,7 @@ def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, 
     # also waits out the reload a first file mismatch triggers, which drops
     # the origin state until the page is verified again
     if not in_frame or expected != "Hello!":
-        res = browser.page_text(expected)
-        if "__WEBCAT_" in res:
-            raise Fatal(f"Marker leaked to response content: {res}")
-        assert expected in res
+        browser.assert_page_text(expected)
     res = json.loads(browser.execute("JSON.stringify(window.capture?.logs || [])"))
     for log in res:
         if check.is_in(log, logs, "Actual log entry should be present in expected logs"):
@@ -208,7 +205,7 @@ def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, 
     else:
         assert [] == cache_keys
 
-@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/": Hook(open("cases/testapp/index.html", "rb").read(), type="text/html", delay=2),
@@ -234,10 +231,9 @@ def test_multiple_tabs(browser: Browser, server: Server, update_server: UpdateSe
     # page follows the second mismatch
     with server.wait_for({"/js/alert.js"}):
         pass
-    res = browser.page_text(expected)
-    assert expected in res
+    browser.assert_page_text(expected)
 
-@pytest.mark.parametrize("browser", ["firefox", "android", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix", "tbb", "tbb_safer", "tbb_safest"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks, expected", [
     pytest.param("cases/testapp", EXPECTED_CSP, {
             "/js/alert.js": Hook(b"alert('hacked');", type="text/javascript"),
@@ -266,12 +262,11 @@ def test_non_enrolled_subresource(browser: Browser, server: Server, update_serve
     update_server.wait_for_update()
     with server.wait_for({"/js/alert.js"}):
         browser.navigate(non_enrolled_url)
-    res = browser.page_text(expected)
-    assert expected in res
+    browser.assert_page_text(expected)
 
 @pytest.mark.parametrize("browser, incognito", [
     pytest.param("firefox", False, id="firefox"),
-    pytest.param("android", False, id="android"),
+    pytest.param("fenix", False, id="fenix"),
     pytest.param("tbb", True, id="tbb"),
     pytest.param("tbb_safer", True, id="tbb_safer"),
 ], indirect=["browser"])
@@ -348,7 +343,7 @@ def test_worker_first_party_without_hooks(browser: Browser, server: Server, upda
 
 @pytest.mark.parametrize("browser, paths_to_wait", [
     pytest.param("firefox", NON_FRAME_PATHS, id="firefox"),
-    pytest.param("android", NON_FRAME_PATHS, id="android"),
+    pytest.param("fenix", NON_FRAME_PATHS, id="fenix"),
     pytest.param("tbb", NON_FRAME_PATHS-SERVICEWORKER_PATHS, id="tbb"),
     pytest.param("tbb_safer", NON_FRAME_PATHS-SERVICEWORKER_PATHS-WASM_PATHS, id="tbb_safer"),
     pytest.param("tbb_safest", NON_FRAME_PATHS-JS_PATHS-WORKER_PATHS-WASM_PATHS, id="tbb_safest")
@@ -382,7 +377,7 @@ def test_delegation(browser: Browser, server: Server, update_server: UpdateServe
         browser.navigate(f"{server.url(dnsnames[0])}/")
 
     # Page loads successfully in both cases
-    assert "Hello!" in browser.page_text("Hello!")
+    browser.assert_page_text("Hello!")
 
     logs_blob = json.dumps(browser.extension_logs())
     accepted_marker = f"Setting ok icon (delegation: {delegated_fqdn})"
@@ -399,7 +394,7 @@ def test_delegation(browser: Browser, server: Server, update_server: UpdateServe
 
 @pytest.mark.parametrize("browser, paths_to_wait", [
     pytest.param("firefox", NON_FRAME_PATHS, id="firefox"),
-    pytest.param("android", NON_FRAME_PATHS, id="android"),
+    pytest.param("fenix", NON_FRAME_PATHS, id="fenix"),
     pytest.param("tbb", NON_FRAME_PATHS-SERVICEWORKER_PATHS, id="tbb"),
     pytest.param("tbb_safer", NON_FRAME_PATHS-SERVICEWORKER_PATHS-WASM_PATHS, id="tbb_safer"),
     pytest.param("tbb_safest", NON_FRAME_PATHS-JS_PATHS-WORKER_PATHS-WASM_PATHS, id="tbb_safest")
@@ -422,7 +417,7 @@ def test_version_refresh(browser: Browser, server: Server, update_server: Update
     update_server.wait_for_update()
     with server.wait_for(paths_to_wait):
         browser.navigate(server.url())
-    assert "Hello!" in browser.page_text("Hello!")
+    browser.assert_page_text("Hello!")
 
     # Build a v0.2 bundle signed with the same enrollment as v0.1, with a
     # modified index.html. The inline <script> block is left untouched so its
@@ -461,9 +456,9 @@ def test_version_refresh(browser: Browser, server: Server, update_server: Update
 
     with server.wait_for(paths_to_wait):
         browser.execute("location.reload()")
-    assert expected in browser.page_text(expected)
+    browser.assert_page_text(expected)
 
-@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
@@ -488,8 +483,7 @@ def test_bundle_redirect(browser: Browser, server: Server, update_server: Update
     served = Server._counts.get(target, 0)
     with server.wait_for({"/", bundle_path}):
         browser.navigate(server.url(dnsnames[0]))
-    res = browser.page_text("ERR_WEBCAT_BUNDLE_FETCH_ERROR")
-    assert "ERR_WEBCAT_BUNDLE_FETCH_ERROR" in res
+    browser.assert_page_text("ERR_WEBCAT_BUNDLE_FETCH_ERROR")
     assert Server._counts.get(target, 0) == served, "cross-origin redirect target was fetched"
 
     # A same-origin redirect is followed and the bundle validates normally
@@ -497,9 +491,9 @@ def test_bundle_redirect(browser: Browser, server: Server, update_server: Update
         "Location": f"{server.url(dnsnames[1])}{target}"})
     with server.wait_for(NON_FRAME_PATHS):
         browser.navigate(server.url(dnsnames[1]))
-    assert "Hello!" in browser.page_text("Hello!")
+    browser.assert_page_text("Hello!")
 
-@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
@@ -524,7 +518,7 @@ def test_default_fallback(browser: Browser, server: Server, update_server: Updat
     # to default_fallback and verifies
     with server.wait_for({"/stale-page"}):
         browser.navigate(f"{server.url(dnsnames[0])}/stale-page")
-    assert "Hello!" in browser.page_text("Hello!")
+    browser.assert_page_text("Hello!")
 
     # A subresource missing from the manifest must fail, even if its content
     # matches default_fallback
@@ -534,7 +528,7 @@ def test_default_fallback(browser: Browser, server: Server, update_server: Updat
             "s.src = '/js/not-in-manifest.js';"
             "document.head.appendChild(s);"
         )
-    assert "ERR_WEBCAT_FILE_MISSING" in browser.page_text("ERR_WEBCAT_FILE_MISSING")
+    browser.assert_page_text("ERR_WEBCAT_FILE_MISSING")
 
     # A directory path whose default_index entry is missing also falls back on
     # main_frame navigations (#229). Only the frame itself is asserted: the
@@ -566,7 +560,7 @@ parent.postMessage({ results }, "*");
 </script>""", type="text/html", headers={"content-security-policy": ""}),
 }
 
-@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, OAC_HOOKS),
 ], indirect=["root"])
@@ -596,8 +590,7 @@ def test_same_site_frame_isolation(browser: Browser, server: Server, update_serv
     with server.wait_for({page, "/oac/frame.html"} if not historical_cluster else {page}):
         browser.navigate(url)
     if historical_cluster:
-        res = browser.page_text("ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE")
-        assert "ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE" in res
+        browser.assert_page_text("ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE")
         return
     deadline = monotonic() + 10
     dump = 'JSON.stringify(window.oac, (k, v) => k.startsWith("module") ? String(v) : v)'
@@ -617,7 +610,7 @@ def test_same_site_frame_isolation(browser: Browser, server: Server, update_serv
     })
 
 
-@pytest.mark.parametrize("browser", ["firefox", "android"], indirect=True)
+@pytest.mark.parametrize("browser", ["firefox", "fenix"], indirect=True)
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, {}),
 ], indirect=["root"])
