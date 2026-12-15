@@ -33,21 +33,21 @@ Run without a visible browser window:
 HEADLESS=1 make test
 ```
 
-### Running only Firefox or Tor tests
+### Selecting a browser
 
-Tests are parametrized across `firefox` and `tor` browsers. Use `-k` to filter:
+Use `-k` to select desktop Firefox (`firefox`), Firefox for Android (`fenix`), or Tor Browser (`tbb`).
 
 ```bash
-# Firefox only
+# Desktop Firefox only
 cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k firefox
 
 # Tor only
-cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k tor
+cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k tbb
 ```
 
-### Android
+### Fenix (Firefox for Android)
 
-The `android` cases drive Firefox for Android over adb on the one running
+The `fenix` cases drive Firefox for Android over adb on the one running
 emulator, which must accept `adb root` (a `google_apis` image, not
 `google_apis_playstore`) so the harness can seed the profile. Mozilla publishes
 the release APK at
@@ -55,7 +55,7 @@ the release APK at
 Install it with `adb install`, then:
 
 ```bash
-cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k android
+cd test && .venv/bin/pytest -v . --addon ../dist/webcat-extension-test.zip -k fenix
 ```
 
 ### Running a specific test

@@ -1,9 +1,6 @@
 import os
 from helpers import Hook
 
-class Fatal(Exception):
-    pass
-
 WEBCAT_ICON = Hook(
     "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAQAAAC1+jfqAAAABGdBTUEAALGPC/xhBQAAACBjSFJN"
     "AAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAHdElN"

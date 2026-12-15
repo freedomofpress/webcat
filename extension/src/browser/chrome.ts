@@ -1,9 +1,5 @@
 import permissions from "./permissions";
 
-// Firefox for Android rejects the loadReplace property of tabs.update,
-// even when false, so the error page cannot replace the current entry there
-const onAndroid = navigator.userAgent.includes("Android");
-
 /** Properties passed to {@link PathTemplate} functions. */
 export type PathTemplateProperties = {
   /** The name of the resource. */
@@ -51,6 +47,18 @@ export type BrowserChromeControllerConfig = {
 export class BrowserChromeController {
   readonly #iconPaths: PathTemplate;
   readonly #pagePaths: PathTemplate;
+
+  // Fenix rejects loadReplace even when false. Omit it until we know the
+  // platform so an early navigation or a failed lookup can still show errors.
+  #supportsLoadReplace = false;
+  readonly platformReady = browser.runtime.getPlatformInfo().then(
+    ({ os }) => {
+      this.#supportsLoadReplace = os !== "android";
+    },
+    () => {
+      // Keep using the portable form of tabs.update.
+    },
+  );
 
   constructor(config: BrowserChromeControllerConfig) {
     this.#iconPaths = config.iconPaths;
@@ -143,7 +151,9 @@ export class BrowserChromeController {
     // context group, and later same-origin documents lose origin keying.
     await browser.tabs.update(
       tabId,
-      onAndroid ? { url } : { url, loadReplace: options?.replace ?? false },
+      this.#supportsLoadReplace
+        ? { url, loadReplace: options?.replace ?? false }
+        : { url },
     );
   }
 }
