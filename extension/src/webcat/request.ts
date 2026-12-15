@@ -83,6 +83,7 @@ export async function validateOrigin(
   const newFetcher = new BundleFetcher(
     `${urlobj.protocol}//${fqdn}:${urlobj.port}`,
     config,
+    details,
   );
   const newOriginState = new OriginState(
     db,

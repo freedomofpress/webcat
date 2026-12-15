@@ -63,19 +63,40 @@ export class BundleFetcher {
   readonly previous: BundleFetch;
   readonly config: BundleFetcherConfig;
 
-  constructor(base: string, config: BundleFetcherConfig) {
+  constructor(
+    base: string,
+    config: BundleFetcherConfig,
+    {
+      firstPartyDomain,
+      cookieStoreId,
+    }: {
+      firstPartyDomain?: string;
+      cookieStoreId?: string;
+    } = {},
+  ) {
     this.config = config;
-    this.current = {
-      promise: fetch(`${base}${config.bundlePath}`, {
-        cache: "no-store",
-      }),
+    const fetchBundle = async (path: string) => {
+      const url = `${base}${path}`;
+      const init: RequestInit = { cache: "no-store" };
+      if (typeof browser.torIsolation?.fetchIsolated !== "function") {
+        return fetch(url, init);
+      }
+
+      // Use the triggering channel's circuit, even for frames and workers.
+      // Never retry on the extension's circuit if isolation fails.
+      if (!firstPartyDomain) throw new Error("Missing first-party domain");
+      const container = cookieStoreId?.match(/^firefox-container-(\d+)$/);
+      const userContextId = container ? Number(container[1]) : 0;
+      return browser.torIsolation.fetchIsolated(
+        url,
+        firstPartyDomain,
+        userContextId,
+        init,
+      );
     };
 
-    this.previous = {
-      promise: fetch(`${base}${config.bundlePrevPath}`, {
-        cache: "no-store",
-      }),
-    };
+    this.current = { promise: fetchBundle(config.bundlePath) };
+    this.previous = { promise: fetchBundle(config.bundlePrevPath) };
   }
 
   async awaitAll(): Promise<void> {

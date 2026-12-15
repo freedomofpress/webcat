@@ -183,7 +183,7 @@ describe("validateOrigin", () => {
     expect(ui.showIcon).toHaveBeenCalledExactlyOnceWith(34);
   });
 
-  it("does not call ui.showIcon on sub-frames", async () => {
+  it("passes the embedding site's circuit to the bundle fetcher for sub-frames", async () => {
     vi.mocked(db.getFQDNEnrollment).mockResolvedValue(
       new Uint8Array([1, 2, 3]),
     );
@@ -194,13 +194,24 @@ describe("validateOrigin", () => {
         url: "https://example.com/",
         tabId: 34,
         type: "sub_frame",
+        firstPartyDomain: "embedder.org",
+        cookieStoreId: "firefox-container-7",
         state: {
+          fqdn: "example.com",
           isFrame: true,
         },
       },
       cfg,
     );
     expect(ui.showIcon).not.toHaveBeenCalled();
+    expect(BundleFetcher).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      cfg,
+      expect.objectContaining({
+        firstPartyDomain: "embedder.org",
+        cookieStoreId: "firefox-container-7",
+      }),
+    );
   });
 
   it("skips all validation for non-enrolled URLs", async () => {

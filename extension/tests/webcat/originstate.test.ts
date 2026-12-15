@@ -1226,7 +1226,75 @@ describe("BundleFetcher", () => {
 
   afterEach(() => {
     vi.mocked(fetch).mockReset();
+    Reflect.deleteProperty(browser, "torIsolation");
   });
+
+  it("uses ordinary no-store fetch without Tor isolation", async () => {
+    mockFetch(null, 404);
+    await makeDummyFetcher().awaitAll();
+    for (const path of [defaults.bundlePath, defaults.bundlePrevPath]) {
+      expect(fetch).toHaveBeenCalledWith(`https://example.com${path}`, {
+        cache: "no-store",
+      });
+    }
+  });
+
+  it.each([
+    ["firefox-default", 0],
+    ["firefox-private", 0],
+    ["firefox-container-17", 17],
+  ])(
+    "fetches both bundles on the initiating circuit for %s",
+    async (cookieStoreId, id) => {
+      const fetchIsolated = vi.fn(async () =>
+        Response.json({
+          enrollment: {},
+          manifest: {},
+          signatures: {},
+        }),
+      );
+      Object.assign(browser, { torIsolation: { fetchIsolated } });
+      const fetcher = new BundleFetcher("https://example.com", defaults, {
+        firstPartyDomain: "embedder.org",
+        cookieStoreId,
+      });
+      await fetcher.awaitAll();
+
+      expect(fetch).not.toHaveBeenCalled();
+      expect(fetchIsolated).toHaveBeenCalledTimes(2);
+      for (const path of [defaults.bundlePath, defaults.bundlePrevPath]) {
+        expect(fetchIsolated).toHaveBeenCalledWith(
+          `https://example.com${path}`,
+          "embedder.org",
+          id,
+          { cache: "no-store" },
+        );
+      }
+      expect(fetcher.current.value).toBeDefined();
+      expect(fetcher.previous.value).toBeDefined();
+    },
+  );
+
+  it.each([undefined, "", "embedder.org"])(
+    "never falls back to ordinary fetch if isolation fails for domain %s",
+    async (firstPartyDomain) => {
+      const fetchIsolated = vi.fn().mockRejectedValue(new Error("not allowed"));
+      Object.assign(browser, { torIsolation: { fetchIsolated } });
+      const fetcher = new BundleFetcher("https://example.com", defaults, {
+        firstPartyDomain,
+      });
+      await fetcher.awaitAll();
+
+      expect(fetchIsolated).toHaveBeenCalledTimes(firstPartyDomain ? 2 : 0);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(fetcher.current.error?.code).toBe(
+        WebcatErrorCode.Fetch.FETCH_ERROR,
+      );
+      expect(fetcher.previous.error?.code).toBe(
+        WebcatErrorCode.Fetch.FETCH_ERROR,
+      );
+    },
+  );
 
   it("should report an error when fetch fails", async () => {
     mockFetch(new TypeError());
