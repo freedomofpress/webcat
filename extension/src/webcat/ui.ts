@@ -252,7 +252,7 @@ export class WebcatUI extends BrowserChromeController {
           if (
             title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")
           ) {
-            this.showWarningIcon(tab.id as number);
+            await this.showWarningIcon(tab.id as number);
           }
         }),
       );
@@ -293,7 +293,7 @@ export class WebcatUI extends BrowserChromeController {
       await this.setWarning("permissions", Array.from(missing).sort());
     } else {
       await clearBrowserCaches(await this.#db.listAllFQDNs());
-      this.clearWarning("permissions");
+      await this.clearWarning("permissions");
     }
   }
 
@@ -314,7 +314,7 @@ export class WebcatUI extends BrowserChromeController {
     // If not already showing the error icon, show the warning icon
     const title = await browser.pageAction.getTitle({ tabId: details.tabId });
     if (title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")) {
-      this.showWarningIcon(details.tabId);
+      await this.showWarningIcon(details.tabId);
     }
   }.bind(this);
 }
