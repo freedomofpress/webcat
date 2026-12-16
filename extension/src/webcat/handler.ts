@@ -91,8 +91,30 @@ export class WebcatRequestHandler extends RequestHandler {
       // History may have been cleared while the extension was not running.
       void this.#onVisitRemoved({ allHistory: false, urls: [] });
     }
-    this.#ui.navigation.addEventListener("navigate", (event) => {
+    this.#ui.navigation.addEventListener("navigate", async (event) => {
       void this.#workers.navigated(event.tabId);
+      if (event.qualifiers.includes("forward_back")) {
+        // This navigation might be loaded entirely from bfcache, not
+        // triggering any request events. Check enrollment and mark as
+        // verified.
+        const tab = await browser.tabs.get(event.tabId);
+        const fqdn = getFQDN(event.url);
+        const cachePartition = {
+          firstParty: new URL(event.url).origin,
+          cookieStoreId: tab.cookieStoreId ?? "firefox-default",
+        };
+        const enrollment_hash = await this.#db.getFQDNEnrollment(
+          fqdn,
+          cachePartition,
+        );
+        if (enrollment_hash.length > 0) {
+          const cacheKey = CacheKey(fqdn, cachePartition);
+          const origin = await this.#db.origins.get(cacheKey);
+          this.#ui.showOKIcon(event.tabId, origin?.delegation, {
+            documentId: event.documentId,
+          });
+        }
+      }
     });
     browser.tabs.onRemoved.addListener(
       (tabId) => void this.#workers.forget(tabId),
