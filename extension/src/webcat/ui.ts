@@ -5,6 +5,7 @@ import {
   TargetOptions,
 } from "../browser/chrome";
 import { NamespacedKVStore } from "../browser/kvstore";
+import { NavigationEvent } from "../browser/navigation";
 import permissions from "../browser/permissions";
 import { RequestDetails } from "../browser/requests";
 import { Database } from "./interfaces/database";
@@ -44,10 +45,11 @@ export class WebcatUI extends BrowserChromeController {
       "permissionrestored",
       this.#onPermissionsChanged.bind(this),
     );
-    browser.webNavigation.onCommitted.addListener(
-      this.#onErrorPageNavigation.bind(this),
-      { url: [{ urlPrefix: this.getPageURL("error") }] },
-    );
+    this.navigation.addEventListener("navigate", (event) => {
+      if (event.url.startsWith(this.getPageURL("error"))) {
+        this.#onErrorPageNavigation(event.tabId, event.documentId);
+      }
+    });
   }
 
   /**
@@ -259,7 +261,7 @@ export class WebcatUI extends BrowserChromeController {
     await this.#warnings.set({ [id]: args });
     if (this.#showWarnings === false) {
       // Warnings are not yet being shown, so make sure to show them
-      browser.webNavigation.onCommitted.addListener(this.#onNavigation);
+      this.navigation.addEventListener("navigate", this.#onNavigation);
       const tabs = await browser.tabs.query({});
       // For all tabs not already showing the error icon, show the warning icon
       await Promise.all(
@@ -288,7 +290,7 @@ export class WebcatUI extends BrowserChromeController {
     const warnings = await this.#warnings.getKeys();
     if (warnings.length === 0) {
       this.#showWarnings = false;
-      browser.webNavigation.onCommitted.removeListener(this.#onNavigation);
+      this.navigation.removeEventListener("navigate", this.#onNavigation);
       const tabs = await browser.tabs.query({});
       await Promise.all(
         tabs.map(async (tab) => {
@@ -315,25 +317,19 @@ export class WebcatUI extends BrowserChromeController {
     }
   }
 
-  async #onErrorPageNavigation(
-    details: browser.webNavigation._OnCommittedDetails,
-  ) {
-    await this.showErrorIcon(details.tabId, { documentId: details.documentId });
+  async #onErrorPageNavigation(tabId: number, documentId: string) {
+    await this.showErrorIcon(tabId, { documentId });
   }
 
   readonly #onNavigation = async function (
     this: WebcatUI,
-    details: browser.webNavigation._OnCommittedDetails,
+    event: NavigationEvent,
   ) {
-    // Ignore subrames
-    if (details.frameId !== 0) {
-      return;
-    }
     // If not already showing the error icon, show the warning icon
-    const title = await browser.pageAction.getTitle({ tabId: details.tabId });
+    const title = await browser.pageAction.getTitle({ tabId: event.tabId });
     if (title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")) {
-      await this.showWarningIcon(details.tabId, {
-        documentId: details.documentId,
+      await this.showWarningIcon(event.tabId, {
+        documentId: event.documentId,
       });
     }
   }.bind(this);
