@@ -91,8 +91,8 @@ export class WebcatRequestHandler extends RequestHandler {
       // History may have been cleared while the extension was not running.
       void this.#onVisitRemoved({ allHistory: false, urls: [] });
     }
-    browser.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
-      if (frameId === 0) void this.#workers.navigated(tabId);
+    this.#ui.navigation.addEventListener("navigate", (event) => {
+      void this.#workers.navigated(event.tabId);
     });
     browser.tabs.onRemoved.addListener(
       (tabId) => void this.#workers.forget(tabId),

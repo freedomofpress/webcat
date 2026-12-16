@@ -1,14 +1,25 @@
 import permissions from "./permissions";
 
 export class NavigationEvent extends Event {
-  constructor(public tabId: number) {
+  public readonly url: string;
+  public readonly tabId: number;
+  public readonly documentId: string;
+  public readonly qualifiers: browser.webNavigation.TransitionQualifier[];
+
+  constructor(details: browser.webNavigation._OnCommittedDetails) {
     super("navigate");
+    this.url = details.url;
+    this.tabId = details.tabId;
+    this.documentId = details.documentId;
+    this.qualifiers = details.transitionQualifiers;
   }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export interface NavigationHandler extends EventTarget {
   addEventListener: EventTarget["addEventListener"] &
+    ((type: "navigate", callback: (event: NavigationEvent) => void) => void);
+  removeEventListener: EventTarget["removeEventListener"] &
     ((type: "navigate", callback: (event: NavigationEvent) => void) => void);
 }
 
@@ -83,7 +94,7 @@ export class NavigationHandler extends EventTarget {
   ) {
     if (details.frameId !== 0) return;
     this.#documentIds.set(details.tabId, details.documentId);
-    this.dispatchEvent(new NavigationEvent(details.tabId));
+    this.dispatchEvent(new NavigationEvent(details));
     const { resolve } = this.#documentIdResolvers.get(details.tabId) ?? {};
     if (resolve) {
       resolve([details.documentId, details.url]);
