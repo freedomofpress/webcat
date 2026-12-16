@@ -48,16 +48,10 @@ export class BrowserChromeController {
   readonly #iconPaths: PathTemplate;
   readonly #pagePaths: PathTemplate;
 
-  // Fenix rejects loadReplace even when false. Omit it until we know the
-  // platform so an early navigation or a failed lookup can still show errors.
-  #supportsLoadReplace = false;
-  readonly platformReady = browser.runtime.getPlatformInfo().then(
-    ({ os }) => {
-      this.#supportsLoadReplace = os !== "android";
-    },
-    () => {
-      // Keep using the portable form of tabs.update.
-    },
+  // Fenix rejects loadReplace even when false.
+  #supportsLoadReplace = browser.runtime.getPlatformInfo().then(
+    ({ os }) => os !== "android",
+    () => false,
   );
 
   constructor(config: BrowserChromeControllerConfig) {
@@ -145,13 +139,14 @@ export class BrowserChromeController {
       return;
     }
     const url = this.getPageURL(name, options);
-    // Navigate before awaiting anything. If the request's cancel is
-    // processed first, Gecko records the cancelled response's missing
-    // Origin-Agent-Cluster header as this origin's keying for the browsing
-    // context group, and later same-origin documents lose origin keying.
+    // Only await settled promises before the update. A real wait lets the
+    // request's cancel land first, and Gecko then keys this origin's agent
+    // cluster off the cancelled response, which has no Origin-Agent-Cluster.
+    // TODO: revisit after the Firefox bug is fixed.
+    const supportsLoadReplace = await this.#supportsLoadReplace;
     await browser.tabs.update(
       tabId,
-      this.#supportsLoadReplace
+      supportsLoadReplace
         ? { url, loadReplace: options?.replace ?? false }
         : { url },
     );

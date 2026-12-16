@@ -117,9 +117,6 @@ export class WebcatRequestHandler extends RequestHandler {
     this.#bindLock = undefined;
     using _ = await this.#mutex.acquire(lock);
 
-    // Resolve the platform before the first request so error navigation
-    // never has to await it between cancelling a request and updating its tab.
-    if (lock) await this.#ui.platformReady;
     super.bind(fqdns);
     const newFqdns = await this.#contentScript.bind(fqdns);
     await clearBrowserCaches(newFqdns);
