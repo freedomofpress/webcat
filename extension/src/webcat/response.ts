@@ -22,7 +22,7 @@ import {
 } from "./interfaces/originstate";
 import { Stateful } from "./interfaces/requeststate";
 import { logger } from "./logger";
-import { PASS_THROUGH_TYPES } from "./resources";
+import { FRAME_TYPES, PASS_THROUGH_TYPES } from "./resources";
 import { isNewerSemver } from "./semver";
 import { WebcatUI } from "./ui";
 import { clearBrowserCaches, isSameOriginURL } from "./utils";
@@ -345,8 +345,9 @@ export class ResponseValidator {
       throw new Error("missing pendingOrigin in request state");
     }
 
-    const topLevelDocumentId =
-      this.#ui.navigation.getTopLevelDocumentIdForPendingRequest(details);
+    const topLevelDocumentId = FRAME_TYPES.includes(details.type)
+      ? this.#ui.navigation.getTopLevelDocumentIdForPendingRequest(details)
+      : undefined;
 
     let manifest!: Manifest;
     const filter = browser.webRequest.filterResponseData(details.requestId);
