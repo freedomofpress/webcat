@@ -110,18 +110,19 @@ export class BrowserChromeController {
     if (tabId < 0) {
       return;
     }
-    if (options?.documentId) {
-      const documentId = this.navigation.getTopLevelDocumentIdForTab(tabId);
-      if (options.documentId !== documentId) return;
-    } else if (options?.targetDetails) {
+    if (options?.targetDetails && !options?.documentId) {
       const documentId =
         await this.navigation.getTopLevelDocumentIdForPendingRequest(
           options.targetDetails,
         );
-      if (documentId) {
-        await this.showIcon(tabId, { ...options, documentId });
+      if (!documentId) {
+        return;
       }
-      return;
+      options = Object.assign({ documentId }, options);
+    }
+    if (options?.documentId) {
+      const documentId = this.navigation.getTopLevelDocumentIdForTab(tabId);
+      if (options.documentId !== documentId) return;
     }
     if (options?.title) {
       browser.pageAction.setTitle({ tabId, title: options.title });
