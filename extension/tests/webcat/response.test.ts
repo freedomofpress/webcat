@@ -626,6 +626,12 @@ describe("ResponseValidator.validateContent", () => {
   });
 
   it("shows the partial icon for a verified sub_frame", async () => {
+    vi.mocked(
+      ui.navigation.getTopLevelDocumentIdForPendingRequest,
+    ).mockResolvedValueOnce("document-id");
+    vi.mocked(ui.navigation.getTopLevelDocumentIdForTab).mockResolvedValueOnce(
+      "document-id",
+    );
     details.type = "sub_frame";
     details.tabId = 123;
     // Frames require the end marker; capture it from markContent
@@ -649,7 +655,7 @@ describe("ResponseValidator.validateContent", () => {
     expect(filter.write).toHaveBeenCalledExactlyOnceWith(data);
     expect(ui.showOKIcon).not.toHaveBeenCalled();
     expect(ui.showPartialIcon).toHaveBeenCalledExactlyOnceWith(123, {
-      documentId: undefined,
+      documentId: "document-id",
     });
   });
 });

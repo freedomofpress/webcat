@@ -74,7 +74,7 @@ export class NavigationHandler extends EventTarget {
     if (url === details.url) {
       return id;
     }
-    throw new Error("navigation skipped");
+    return undefined;
   }
 
   readonly #onCommitted = function (
