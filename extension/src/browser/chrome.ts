@@ -118,7 +118,9 @@ export class BrowserChromeController {
         await this.navigation.getTopLevelDocumentIdForPendingRequest(
           options.targetDetails,
         );
-      await this.showIcon(tabId, { ...options, documentId });
+      if (documentId) {
+        await this.showIcon(tabId, { ...options, documentId });
+      }
       return;
     }
     if (options?.title) {
