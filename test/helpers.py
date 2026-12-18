@@ -714,8 +714,6 @@ class UpdateServer:
         return f"canonical/.{".".join(parts)}"
     
     def __init__(us):
-        us._reschedule_in = None
-        us._reschedule_once = False
         us._update_served = threading.Condition()
         us._update_count = 0
         us._hosts = {}
@@ -794,10 +792,6 @@ class UpdateServer:
                             },
                         },
                     }
-                    if us._reschedule_in:
-                        block["__WEBCAT_TEST_SCHEDULE_UPDATE__"] = us._reschedule_in
-                        if us._reschedule_once:
-                            us._reschedule_in = None
                     self.wfile.write(json.dumps(block).encode())
                 else:
                     self.send_response(404)
@@ -819,10 +813,6 @@ class UpdateServer:
 
     def set(us, host, hash):
         us._hosts[host] = hash
-
-    def reschedule(us, time_in_seconds: float, once=False):
-        us._reschedule_in = time_in_seconds
-        us._reschedule_once = once
 
     def update_count(us):
         """Fetch count so far; pass to wait_for_update() as `since`."""

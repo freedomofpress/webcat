@@ -102,8 +102,8 @@ def test_in_memory_cache_on_update(browser, server: Server, update_server: Updat
     network.
     """
     browser.install_extension(addon_path)
-    update_server.reschedule(2, once=True)
     update_server.wait_for_update()
+    browser.attach_extension_console()
 
     # load a non-enrolled site into browser cache
     with server.wait_for({"/console_log.png"}):
@@ -115,8 +115,11 @@ def test_in_memory_cache_on_update(browser, server: Server, update_server: Updat
         canonical_enrollment = canonicaljson.encode_canonical_json(enrollment)
         enrollment_hash = hashlib.sha256(canonical_enrollment).hexdigest()
         update_server.set(non_enrolled_dnsnames[0], enrollment_hash)
-    
-    sleep(2) # wait for the rescheduled update
+
+    last_update = update_server.update_count()
+    browser.execute("update()", in_extension=True)
+    update_server.wait_for_update(last_update)
+
     server.hooks["/console_log.png"] = WEBCAT_ICON
     with server.wait_for({"/console_log.png"}):
         browser.navigate(f'{server.url(non_enrolled_dnsnames[0])}/console_log.png')

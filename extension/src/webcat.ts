@@ -74,6 +74,9 @@ export default {
           baselines: db.baselines,
         },
       });
+      Object.defineProperty(globalThis, "update", {
+        value: updater.update.bind(updater),
+      });
     }
   },
 };

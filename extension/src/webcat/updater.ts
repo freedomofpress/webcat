@@ -208,18 +208,6 @@ export class EnrollmentUpdater extends EventTarget {
       const block = await (await blockResponse).json();
       logger.info("Update block fetched");
 
-      if (import.meta.env.VITE_TESTING) {
-        const reschedule = block.__WEBCAT_TEST_SCHEDULE_UPDATE__;
-        if (reschedule) {
-          logger.info(
-            `Rescheduling update for test in ${reschedule} second(s)`,
-          );
-          browser.alarms.create(this.#alarm, {
-            when: Date.now() + reschedule * 1000,
-          });
-        }
-      }
-
       // 3 Verify block against validatorSet
       const { proto: vset, cryptoIndex } = await importValidators(
         this.#validatorSet,
@@ -301,7 +289,7 @@ export class EnrollmentUpdater extends EventTarget {
 
   async #checkAndUpdate(): Promise<void> {
     using _lock = await this.#mutex.acquire();
-    if ((await this.isDue()) || import.meta.env.VITE_TESTING) {
+    if (await this.isDue()) {
       logger.info("Running overdue scheduled update");
       try {
         await this.update();
