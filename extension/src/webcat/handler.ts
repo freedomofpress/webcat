@@ -97,8 +97,9 @@ export class WebcatRequestHandler extends RequestHandler {
         // This navigation might be loaded entirely from bfcache, not
         // triggering any request events. Check enrollment and mark as
         // verified.
-        const tab = await browser.tabs.get(event.tabId);
+        const tab = await browser.tabs.get(event.tabId).catch(() => {});
         const fqdn = getFQDN(event.url);
+        if (!tab || !fqdn) return;
         const cachePartition = {
           firstParty: new URL(event.url).origin,
           cookieStoreId: tab.cookieStoreId ?? "firefox-default",
