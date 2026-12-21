@@ -17,12 +17,9 @@ import {
   BundleFetcherConfig,
   OriginState,
 } from "../../src/webcat/originstate";
-import {
-  enforceHTTPS,
-  validateOrigin,
-  validateProtocolAndPort,
-} from "../../src/webcat/request";
+import { enforceHTTPS, validateOrigin } from "../../src/webcat/request";
 import { WebcatUI } from "../../src/webcat/ui";
+import { validateProtocolAndPort } from "../../src/webcat/utils";
 
 vi.mock("../../src/webcat/originstate", () => {
   return {

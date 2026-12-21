@@ -75,18 +75,13 @@ export function parseContentSecurityPolicy(
   return result;
 }
 
+// "canonical/.re.nym.element" → "element.nym.re"
 export function extractHostname(key: string): string {
-  // 1. strip canonical/
-  let host = key.replace(/^canonical\//, "");
-
-  // 2. strip leading dot (".re.nym.element" → "re.nym.element")
-  host = host.replace(/^\./, "");
-
-  // 3. reverse label order ("re.nym.element" → ["re","nym","element"] → ["element","nym","re"])
-  const labels = host.split(".");
-
-  // 4. reverse & join
-  return labels.reverse().join(".");
+  return key
+    .replace(/^(canonical\/)?\.?/, "")
+    .split(".")
+    .reverse()
+    .join(".");
 }
 
 export function extractRawHash(hexValue: string): Uint8Array {

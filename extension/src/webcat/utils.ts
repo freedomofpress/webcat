@@ -1,15 +1,20 @@
 import permissions from "../browser/permissions";
 
+/* v8 ignore next -- @preserve */
+const allowedPorts = import.meta.env.VITE_TESTING
+  ? ["8080", "8443", ""]
+  : ["80", "443", ""];
+
+export function validateProtocolAndPort(urlobj: URL): boolean {
+  return (
+    allowedPorts.includes(urlobj.port) &&
+    ["http:", "https:"].includes(urlobj.protocol)
+  );
+}
+
 export function getFQDN(url: string): string {
   const urlobj = new URL(url);
   return urlobj.hostname;
-}
-
-export function getFQDNSafe(url: string): string {
-  if (!/^https?:\/\//i.test(url)) {
-    url = `https://${url}`;
-  }
-  return getFQDN(url);
 }
 
 export function isSameOriginURL(target: string, base: string) {
@@ -28,8 +33,8 @@ export function isExtensionRequest(
   return (
     details.originUrl !== undefined &&
     details.documentUrl !== undefined &&
-    details.originUrl.substring(0, 16) === "moz-extension://" &&
-    details.documentUrl.substring(0, 16) === "moz-extension://" &&
+    details.originUrl.startsWith("moz-extension://") &&
+    details.documentUrl.startsWith("moz-extension://") &&
     details.tabId === -1
   );
 }

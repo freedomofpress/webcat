@@ -3,7 +3,6 @@ import pageHooks from "./../../dist/hooks/page.js?raw";
 import { WebcatError, WebcatErrorCodeAny } from "./interfaces/errors";
 import { Stateful } from "./interfaces/requeststate";
 import { WebcatUI } from "./ui";
-import { getFQDN } from "./utils";
 
 const hooks = {
   content_script: '"__DATA_PLACEHOLDER__"',
@@ -42,10 +41,13 @@ export class HookBuilder {
         const error = message as {
           code: WebcatErrorCodeAny;
         };
+        // Hooks also run in the about:blank and blob: frames of an enrolled
+        // page. Their URL has no host, but their origin is the page's.
+        const { origin } = (port.sender ?? {}) as { origin?: string };
         ui.showErrorPage(
           {
             tabId: port.sender?.tab?.id,
-            state: { fqdn: getFQDN(port.sender?.url as string) },
+            state: { fqdn: URL.parse(origin ?? "")?.hostname ?? "" },
           } as Stateful<RequestDetails>,
           new WebcatError(error.code),
           true,

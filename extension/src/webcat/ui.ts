@@ -12,7 +12,7 @@ import { Database } from "./interfaces/database";
 import { WebcatError, WebcatErrorCode } from "./interfaces/errors";
 import { Stateful } from "./interfaces/requeststate";
 import { logger } from "./logger";
-import { clearBrowserCaches, getFQDN } from "./utils";
+import { clearBrowserCaches, getFQDN, validateProtocolAndPort } from "./utils";
 
 /**
  * Manages the UI for WEBCAT.
@@ -199,7 +199,7 @@ export class WebcatUI extends BrowserChromeController {
         if (
           tab.url &&
           tab.id &&
-          /https?:\/\//i.test(tab.url) &&
+          validateProtocolAndPort(new URL(tab.url)) &&
           details.state.fqdn === getFQDN(tab.url)
         ) {
           tabIds.add(tab.id);
@@ -210,7 +210,7 @@ export class WebcatUI extends BrowserChromeController {
               .then((frames) =>
                 frames.forEach((frame) => {
                   if (
-                    /https?:\/\//i.test(frame.url) &&
+                    validateProtocolAndPort(new URL(frame.url)) &&
                     details.state.fqdn === getFQDN(frame.url)
                   ) {
                     tabIds.add(frame.tabId);
