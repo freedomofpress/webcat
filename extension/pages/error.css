@@ -1,3 +1,79 @@
-body.webcaterror .title {
-  background-image: url("../icons/webcat-error.SVG");
+body {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 2rem;
+}
+
+.container {
+  display: flex;
+  align-items: center;
+  gap: 2.5rem;
+  width: min(100%, 720px);
+}
+
+.illustration {
+  flex: none;
+  width: 128px;
+}
+
+#text-container {
+  flex: 1;
+  min-width: 0;
+}
+
+h1,
+p {
+  margin: 0 0 1rem;
+}
+
+h1 {
+  font-size: 1.467rem;
+}
+
+#error-host {
+  font-weight: bold;
+}
+
+#error-host,
+code {
+  overflow-wrap: anywhere;
+}
+
+.button-container {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+#errorDebugInformation {
+  margin-top: 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, currentColor 4%, transparent);
+  font-size: 0.9rem;
+}
+
+#errorDebugInformation p {
+  margin: 0.25rem 0;
+}
+
+@media (max-width: 640px) {
+  .container {
+    flex-direction: column;
+    align-items: start;
+    gap: 1.5rem;
+  }
+
+  .illustration {
+    width: 72px;
+  }
+
+  .button-container button {
+    flex: 1;
+  }
 }
