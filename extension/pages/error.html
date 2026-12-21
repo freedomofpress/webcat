@@ -1,29 +1,42 @@
 <!doctype html>
-<html class="in-content-page" lang="en-US">
+<html lang="en-US">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src chrome:; img-src chrome: 'self'; object-src 'none';"
+      content="default-src 'self'; object-src 'none';"
     />
     <meta name="color-scheme" content="light dark" />
-    <link rel="icon" href="chrome://global/skin/icons/warning.svg" />
-    <link rel="stylesheet" href="chrome://global/skin/aboutNetError.css" />
+    <link rel="icon" href="../icons/webcat-error.SVG" />
+    <link rel="stylesheet" href="common.css" />
     <link rel="stylesheet" href="error.css" />
     <script src="error.js"></script>
-    <title data-i18n="didNotVerify">Did not verify</title>
+    <title data-i18n="didNotVerify">WEBCAT ran into a problem</title>
   </head>
-  <body class="certerror webcaterror">
-    <div class="container">
+  <body>
+    <main class="container">
+      <img class="illustration" src="../icons/webcat-error.SVG" alt="" />
       <div id="text-container">
-        <div class="title">
-          <h1 class="title-text" data-i18n="didNotVerify">Did not verify</h1>
-        </div>
+        <h1 class="title-text" data-i18n="didNotVerify">
+          WEBCAT ran into a problem
+        </h1>
 
         <p id="errorShortDesc" data-i18n="errorShortDesc">
-          WEBCAT could not verify that the code served by
-          <span id="error-host" data-i18n="thisSite">this site</span> matches
-          its signed manifest, so the page was blocked.
+          WEBCAT hit an unexpected error while checking
+          <span id="error-host" data-i18n="thisSite">this site</span>, so the
+          page was blocked to be safe.
+        </p>
+
+        <p id="whatCanYouDo" data-i18n="whatYouCanDo">
+          This is most likely a bug in WEBCAT, not a problem with the site. Try
+          reloading the page. If it keeps happening, open an issue in the
+          <a
+            href="https://github.com/freedomofpress/webcat"
+            data-i18n="webcatRepository"
+            >WEBCAT repository</a
+          >
+          and include the error code below.
         </p>
 
         <div class="button-container">
@@ -40,31 +53,19 @@
         </div>
 
         <div id="errorDebugInformation" hidden="">
-          <p id="whatCanYouDo" data-i18n="whatYouCanDo">
-            The problem is with the site, not your connection. The code or the
-            environment it served do not match what its developers
-            cryptographically signed, so WEBCAT blocked the page to keep you
-            safe. You can let the site owner know, or if you believe this is a
-            bug open an issue in the
-            <a
-              href="https://github.com/freedomofpress/webcat"
-              data-i18n="webcatRepository"
-              >WEBCAT repository</a
-            >.
-          </p>
           <p
             class="error-detail"
             id="debug-file-line"
             hidden=""
             data-i18n="file"
           >
-            File: <span id="debug-file"></span>
+            File: <code id="debug-file"></code>
           </p>
           <p id="errorCode" data-i18n="errorCode">
-            Error code: <span id="debug-code"></span>
+            Error code: <code id="debug-code"></code>
           </p>
         </div>
       </div>
-    </div>
+    </main>
   </body>
 </html>

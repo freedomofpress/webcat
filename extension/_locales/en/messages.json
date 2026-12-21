@@ -8,6 +8,27 @@
   "WEBCAT_thisSite": {
     "message": "this site"
   },
+  "WEBCAT_didNotVerify": {
+    "message": "Did not verify"
+  },
+  "WEBCAT_errorShortDesc": {
+    "message": "WEBCAT could not verify that the code served by $1 matches its signed manifest, so the page was blocked."
+  },
+  "WEBCAT_whatYouCanDo": {
+    "message": "The problem is with the site, not your connection. The code or the environment it served do not match what its developers cryptographically signed, so WEBCAT blocked the page to keep you safe. You can let the site owner know, or if you believe this is a bug open an issue in the $1."
+  },
+  "WEBCAT_goBack": {
+    "message": "Go back"
+  },
+  "WEBCAT_webcatRepository": {
+    "message": "WEBCAT repository"
+  },
+  "WEBCAT_file": {
+    "message": "File: $1"
+  },
+  "WEBCAT_errorCode": {
+    "message": "Error code: $1"
+  },
   "WEBCAT_webcatVerificationSuccessful": {
     "message": "WEBCAT verification successful"
   },

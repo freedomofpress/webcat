@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  --accent: light-dark(#764edd, #b89cff);
+  background-color: light-dark(#f9f9fb, #15141a);
+  color: light-dark(#15141a, #fbfbfe);
+  font: 15px/1.5 system-ui;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+button {
+  min-height: 32px;
+  padding: 0.25rem 1rem;
+  border: none;
+  border-radius: 24px;
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+
+button:hover {
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+button.primary {
+  background-color: var(--accent);
+  color: light-dark(#fff, #15141a);
+}
+
+button.primary:hover {
+  background-color: light-dark(#5939a8, #d4c1ff);
+}
