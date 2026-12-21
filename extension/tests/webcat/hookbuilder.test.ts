@@ -36,6 +36,31 @@ describe("HookBuilder", () => {
     );
   });
 
+  it("reports hook errors under the sender's origin, not its URL", () => {
+    const showErrorPage = vi.fn();
+    new HookBuilder({ showErrorPage } as unknown as WebcatUI, {
+      staticHookPath: "hooks.js",
+      connectionName: "conn",
+    });
+    const [onConnect] = vi.mocked(browser.runtime.onConnect.addListener).mock
+      .lastCall as [(port: browser.runtime.Port) => void];
+    const onMessage = vi.fn();
+    onConnect({
+      name: "conn",
+      sender: { tab: { id: 7 }, url: "about:blank", origin: "https://a.test" },
+      onMessage: { addListener: onMessage },
+    } as unknown as browser.runtime.Port);
+    const [onPortMessage] = onMessage.mock.lastCall as [
+      (message: unknown) => void,
+    ];
+    onPortMessage({ code: "x" });
+    expect(showErrorPage).toHaveBeenCalledWith(
+      expect.objectContaining({ tabId: 7, state: { fqdn: "a.test" } }),
+      expect.anything(),
+      true,
+    );
+  });
+
   it("should embed inputs into content script hooks", async () => {
     expect(hb.getContentScriptHooks(["abc"])).toStrictEqual([
       expect.any(Function),

@@ -6,28 +6,10 @@ import { Stateful } from "./interfaces/requeststate";
 import { logger } from "./logger";
 import { BundleFetcher, BundleFetcherConfig, OriginState } from "./originstate";
 import { WebcatUI } from "./ui";
-
-/* v8 ignore next -- @preserve */
-const allowedPorts = import.meta.env.VITE_TESTING
-  ? ["8080", "8443", ""]
-  : ["80", "443", ""];
-
-export function validateProtocolAndPort(urlobj: URL): boolean {
-  if (
-    !allowedPorts.includes(urlobj.port) ||
-    !["http:", "https:"].includes(urlobj.protocol)
-  ) {
-    return false;
-  } else {
-    return true;
-  }
-}
+import { validateProtocolAndPort } from "./utils";
 
 export function enforceHTTPS(urlobj: URL): string | undefined {
-  if (
-    urlobj.protocol !== "https:" &&
-    urlobj.hostname.substring(urlobj.hostname.lastIndexOf(".")) !== ".onion"
-  ) {
+  if (urlobj.protocol !== "https:" && !urlobj.hostname.endsWith(".onion")) {
     urlobj.protocol = "https:";
     /* v8 ignore next -- @preserve */
     if (import.meta.env.VITE_TESTING) {
