@@ -12,10 +12,68 @@ import {
   WebcatLeavesFile,
 } from "@freedomofpress/ics23/dist/webcat";
 
+import { NamespacedKVStore } from "../browser/kvstore";
 import permissions from "../browser/permissions";
 import { Mutex } from "../browser/sync";
 import { Database } from "./interfaces/database";
 import { logger } from "./logger";
+
+const templates = {
+  "list.json": () => ({
+    leaves: [] as [string, string][],
+    proof: {
+      app_hash: "00".repeat(32),
+      canonical_root_hash: "00".repeat(32),
+    },
+  }),
+  "block.json": () => {
+    const timestamp = new Date().toISOString();
+    return {
+      signed_header: {
+        header: {
+          chain_id: "webcat-test-02",
+          height: "0",
+          last_block_id: {
+            hash: "00".repeat(32),
+            parts: {
+              hash: "00".repeat(32),
+              total: 1,
+            },
+          },
+          last_commit_hash: "00".repeat(32),
+          data_hash: "00".repeat(32),
+          validators_hash: "00".repeat(32),
+          next_validators_hash: "00".repeat(32),
+          consensus_hash: "00".repeat(32),
+          app_hash: "00".repeat(32),
+          last_results_hash: "00".repeat(32),
+          evidence_hash: "00".repeat(32),
+          proposer_address: "00".repeat(20),
+          time: timestamp,
+        },
+        commit: {
+          height: "0",
+          round: 0,
+          block_id: {
+            hash: "00".repeat(32),
+            parts: {
+              hash: "00".repeat(32),
+              total: 1,
+            },
+          },
+          signatures: [
+            {
+              block_id_flag: 2,
+              validator_address: "00".repeat(20),
+              timestamp: timestamp,
+              signature: "AA".repeat(43) + "==",
+            },
+          ],
+        },
+      },
+    };
+  },
+};
 
 /**
  * An event indicating the completion of an update attempt.
@@ -54,10 +112,6 @@ export interface EnrollmentUpdaterConfig {
    * The path to bundled `list.json` and `block.json` files.
    */
   localDataPath: string;
-  /**
-   * The database to persist enrollments in.
-   */
-  database: Database;
   /**
    * The set of CometBFT validators to verify enrollments against.
    */
@@ -120,24 +174,31 @@ export class EnrollmentUpdater extends EventTarget {
    */
   static readonly DefaultFetchTimeout = 3000;
 
+  readonly #db: Database;
+  readonly #store?: NamespacedKVStore;
   readonly #endpoint: string;
   readonly #localDataPath: string;
-  readonly #db: Database;
   readonly #validatorSet: ValidatorJson;
   readonly #chainId: string;
   readonly #checkInterval: number;
   readonly #updateInterval: number;
   readonly #fetchTimeout: number;
   readonly #alarm: string;
+  readonly #mockedEndpoint: boolean;
+  readonly #mockValuesSet = Promise.withResolvers<void>();
   readonly #mutex = new Mutex();
 
   #lastUpdateFailed = false;
 
-  constructor(options: EnrollmentUpdaterConfig) {
+  constructor(
+    db: Database,
+    options: EnrollmentUpdaterConfig,
+    store?: NamespacedKVStore,
+  ) {
     super();
+    this.#db = db;
     this.#endpoint = options.endpoint;
     this.#localDataPath = options.localDataPath;
-    this.#db = options.database;
     this.#validatorSet = options.validatorSet;
     this.#chainId = options.chainId;
     this.#checkInterval =
@@ -147,6 +208,17 @@ export class EnrollmentUpdater extends EventTarget {
     this.#fetchTimeout =
       options.fetchTimeout || EnrollmentUpdater.DefaultFetchTimeout;
     this.#alarm = `webcat-scheduled-update:${options.endpoint}`;
+    this.#mockedEndpoint = this.#endpoint.startsWith(
+      browser.runtime.getURL(""),
+    );
+    if (this.#mockedEndpoint) {
+      if (!store) {
+        throw Error(
+          "an EnrollmentUpdater with a mocked endpoint must have a store",
+        );
+      }
+      this.#store = store;
+    }
   }
 
   /**
@@ -329,6 +401,16 @@ export class EnrollmentUpdater extends EventTarget {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+    if (this.#mockedEndpoint && url.startsWith(this.#endpoint)) {
+      const file = url.substring(this.#endpoint.length);
+      let data = await this.#store?.get(file);
+      if (!data) {
+        await this.#mockValuesSet.promise;
+        data = await this.#store?.get(file);
+      }
+      return new Response(data);
+    }
+
     try {
       const response = await fetch(url, {
         cache: "no-store",
@@ -343,5 +425,23 @@ export class EnrollmentUpdater extends EventTarget {
       }
       throw error;
     }
+  }
+
+  async mockEnrollments(enrollments: Record<string, Uint8Array | string>) {
+    const list = templates["list.json"]();
+    for (const [fqdn, hash] of Object.entries(enrollments)) {
+      list.leaves.push([
+        `canonical/.${fqdn.split(".").reverse().join(".")}`,
+        typeof hash === "string"
+          ? `0a${(hash.length / 2).toString(16)}${hash}`
+          : `0a${hash.length.toString(16)}${hash.toHex()}`,
+      ]);
+    }
+    const block = templates["block.json"]();
+    await this.#store?.set({
+      "list.json": JSON.stringify(list),
+      "block.json": JSON.stringify(block),
+    });
+    this.#mockValuesSet.resolve();
   }
 }

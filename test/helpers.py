@@ -39,7 +39,6 @@ subprocess.Popen = popen_no_output
 
 from geckordp.actors.addon.addons import AddonsActor
 from geckordp.actors.descriptors.tab import TabActor
-from geckordp.actors.descriptors.web_extension import WebExtensionActor
 from geckordp.actors.root import RootActor
 from geckordp.actors.web_console import WebConsoleActor
 from geckordp.actors.events import Events
@@ -216,7 +215,7 @@ class Browser:
             logging.warning("list_addons returned None, retrying")
             sleep(0.5)
 
-    def install_extension(self, path):
+    def install_extension(self, path, attach=True):
         root_actor_ids = self.root.get_root()
         addons = [addon for addon in self._list_addons() if path in addon.get("url", "")]
         if not addons:
@@ -227,6 +226,8 @@ class Browser:
                 logging.error(f"Addon failed to load:\n{json.dumps(response, indent=2)}")
                 return None
             logging.info(f"Addon {addon_id} installed.")
+            if attach:
+                self.attach_extension_console(addon_id)
             return addon_id
         else:
             logging.info("Addon already installed")
@@ -705,131 +706,3 @@ def generate_ssl_cert(output_dir, dnsnames=[]):
             serialization.NoEncryption(),
         ))
     return cert_path, key_path
-
-class UpdateServer:
-    @staticmethod
-    def canonicalize(host: str):
-        parts = host.split(".")
-        parts.reverse()
-        return f"canonical/.{".".join(parts)}"
-    
-    def __init__(us):
-        us._update_served = threading.Condition()
-        us._update_count = 0
-        us._hosts = {}
-
-    def start(us):
-        class Handler(http.server.SimpleHTTPRequestHandler):
-            def do_GET(self):
-                if self.path == "/list.json":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    leaves = []
-                    for host, hash in us._hosts.items():
-                        leaves.append([UpdateServer.canonicalize(host), f"0A{len(hash):x}{hash}"])
-                    list = {
-                        "leaves": leaves,
-                        "proof": {
-                            "app_hash": "00"*32,
-                            "canonical_root_hash": "00"*32,
-                        }
-                    }
-                    self.wfile.write(json.dumps(list).encode())
-                    with us._update_served:
-                        us._update_count += 1
-                        us._update_served.notify_all()
-                elif self.path == "/block.json":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-                    block = {
-                        "signed_header": {
-                            "header": {
-                                "chain_id": "webcat-test-02",
-                                "height": "0",
-                                "app_hash": "",
-                                "last_block_id": {
-                                    "hash": "00"*32,
-                                    "parts": {
-                                        "hash": "00"*32,
-                                        "total": 1,
-                                    },
-                                },
-                                "last_commit_hash": "00"*32,
-                                "data_hash": "00"*32,
-                                "validators_hash": "00"*32,
-                                "next_validators_hash": "00"*32,
-                                "consensus_hash": "00"*32,
-                                "app_hash": "00"*32,
-                                "last_results_hash": "00"*32,
-                                "evidence_hash": "00"*32,
-                                "proposer_address": "00"*20,
-                                "time": now,
-                            },
-                            "commit": {
-                                "height": "0",
-                                "round": 0,
-                                "block_id": {
-                                    "hash": "00"*32,
-                                    "parts": {
-                                        "hash": "00"*32,
-                                        "total": 1,
-                                    }
-                                },
-                                "signatures": [
-                                    {
-                                        # BLOCK_ID_FLAG_COMMIT; the test build mocks
-                                        # verifyCommit, but importCommit still requires
-                                        # a well-formed signature entry.
-                                        "block_id_flag": 2,
-                                        "validator_address": "00"*20,
-                                        "timestamp": now,
-                                        "signature": "AA"*43+"==",
-                                    },
-                                ],
-                            },
-                        },
-                    }
-                    self.wfile.write(json.dumps(block).encode())
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-
-            def log_message(self, *a): pass  # suppress logs
-
-        us.httpd = socketserver.TCPServer(("127.0.0.1", 1234), Handler, False)
-        us.httpd.allow_reuse_address = True
-        us.httpd.server_bind()
-        us.httpd.server_activate()
-        us.thread = threading.Thread(target=us.httpd.serve_forever, daemon=True)
-        us.thread.start()
-
-    def stop(us):
-        us.httpd.shutdown()
-        us.httpd.server_close()
-        us.thread.join()
-
-    def set(us, host, hash):
-        us._hosts[host] = hash
-
-    def update_count(us):
-        """Fetch count so far; pass to wait_for_update() as `since`."""
-        with us._update_served:
-            return us._update_count
-
-    def wait_for_update(us, since=0, timeout=60, settle=1.0):
-        """Block until list.json has been served more than `since` times.
-        Snapshot `since` before installing the extension, so a fetch
-        landing early is still counted. `settle` then gives the extension
-        time to finish applying the update: a page load overlapping that
-        tail can wedge response filtering and freeze the page mid-load."""
-        deadline = monotonic() + timeout
-        with us._update_served:
-            while us._update_count <= since:
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise RuntimeError(f"no update fetch within {timeout}s")
-                us._update_served.wait(remaining)
-        sleep(settle)

@@ -1,5 +1,5 @@
 import pytest
-from helpers import Server, Hook, UpdateServer
+from helpers import Hook
 from pytest_check import check
 from common import *
 
@@ -13,7 +13,7 @@ from common import *
     }, {},
     id="drawio"
 )], indirect=["root"])
-def test_drawio(browser, server: Server, update_server: UpdateServer, addon_path):
+def test_drawio(browser, server, addon_path, enrollments):
     """
     Tests that the draw.io app works as expected. Checks that the app loads,
     its title is correct, and it displays no error dialog. Loads a diagram and
@@ -22,7 +22,7 @@ def test_drawio(browser, server: Server, update_server: UpdateServer, addon_path
     """
     server.hooks["/.well-known/webcat/bundle.json"] = Hook(open("cases/drawio/.well-known/webcat/bundle.json", "rb").read(), type="application/json")
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
 
     def error():
         return browser.execute("Array.from(document.querySelectorAll('.geDialog>div>div:not(:last-child)')).map(e => e.textContent).join(': ')")

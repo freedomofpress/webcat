@@ -2,7 +2,7 @@ import json
 import pytest
 from urllib.parse import quote
 from time import sleep
-from helpers import Browser, Server, UpdateServer, Hook
+from helpers import Hook
 from common import *
 
 # An embedder whose first bytes frame the enrolled origin: the frame exists as
@@ -18,7 +18,7 @@ ROUNDS = 6
     }, id="navigation_race"),
 ], indirect=["root"])
 @pytest.mark.parametrize("embeds_owner", [True, False], ids=["embeds_owner", "no_owner"])
-def test_navigation_race(browser: Browser, server: Server, update_server: UpdateServer, addon_path, dnsnames, non_enrolled_dnsnames, embeds_owner):
+def test_navigation_race(browser, server, addon_path, enrollments, dnsnames, non_enrolled_dnsnames, embeds_owner):
     """
     A worker of the page being left keeps issuing requests while the tab
     navigates away. Each of them keeps the outgoing site as first party or is
@@ -26,8 +26,7 @@ def test_navigation_race(browser: Browser, server: Server, update_server: Update
     first bytes with the frame's document already cached and verified.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     site1 = server.url(dnsnames[0])
     ne = server.url(non_enrolled_dnsnames[0])
     b_url = f"{ne}/embedder.html" if embeds_owner else f"{ne}/plain.html"
@@ -73,7 +72,7 @@ def test_navigation_race(browser: Browser, server: Server, update_server: Update
         for page in ("index", "import", "nested")
     }, id="race_to_owner"),
 ], indirect=["root"])
-def test_navigation_race_to_owner(browser: Browser, server: Server, update_server: UpdateServer, addon_path, dnsnames, non_enrolled_dnsnames, mode):
+def test_navigation_race_to_owner(browser, server, addon_path, enrollments, dnsnames, non_enrolled_dnsnames, mode):
     """
     The embedder frames an enrolled page whose worker fetches, imports or
     spawns workers in a loop; the tab then navigates to the enrolled origin.
@@ -81,8 +80,7 @@ def test_navigation_race_to_owner(browser: Browser, server: Server, update_serve
     is cancelled.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     site1 = server.url(dnsnames[0])
     ne = server.url(non_enrolled_dnsnames[0])
     page = "index" if mode == "fetch" else mode
