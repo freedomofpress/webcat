@@ -43,7 +43,6 @@ def start(addon, headless, port):
     b = Browser()
     b.start(headless, port=port)
     b.install_extension(addon)
-    b.attach_extension_console()
     # block_meta is only written once a list has been verified and applied
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:

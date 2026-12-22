@@ -38,7 +38,7 @@ export default {
     const db = new WebcatDatabase(cfg);
     const ui = new WebcatUI(db, db.namespace("ui"), cfg);
     const requestHandler = new WebcatRequestHandler(db, ui, cfg);
-    const updater = new EnrollmentUpdater(Object.assign({ database: db }, cfg));
+    const updater = new EnrollmentUpdater(db, cfg, db.namespace("updater"));
 
     requestHandler.bindAll();
     requestHandler.addEventListener(
@@ -73,6 +73,9 @@ export default {
           nonOrigins: db.nonOrigins,
           baselines: db.baselines,
         },
+      });
+      Object.defineProperty(globalThis, "updater", {
+        value: updater,
       });
     }
   },

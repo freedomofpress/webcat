@@ -3,7 +3,7 @@ import shutil
 import tempfile
 import pytest
 from time import sleep, monotonic
-from helpers import Browser, TorBrowser, Server, Hook, UpdateServer
+from helpers import TorBrowser, Server, Hook
 import json
 import re
 from pytest_check import check
@@ -136,8 +136,8 @@ from common import *
         id="corrupted_wasm_frame_test"),
 
 ], indirect=["root"])
-def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, expected, logs, errors, rejections,
-                paths_to_wait, origin_cached, first_party, incognito, addon_path, dnsnames, non_enrolled_dnsnames):
+def test_webcat(browser, in_frame, server, expected, logs, errors, rejections, paths_to_wait, origin_cached,
+                first_party, incognito, addon_path, enrollments, dnsnames, non_enrolled_dnsnames):
     """
     Tests the basic verification and blocking behavior, both in the top-level
     frame and in an iframe. Performs five distinct checks:
@@ -150,8 +150,7 @@ def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, 
     """
     logs, errors, rejections = logs.copy(), errors.copy(), rejections.copy()
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     if isinstance(browser, TorBrowser) or in_frame:
         # ServiceWorkers are disabled in TBB by NoScript and in frames by WEBCAT
         paths_to_wait = paths_to_wait-SERVICEWORKER_PATHS
@@ -214,14 +213,14 @@ def test_webcat(browser, in_frame, server: Server, update_server: UpdateServer, 
         }, "ERR_WEBCAT_FILE_MISMATCH",
         id="corrupted_js_with_induced_error_test"),
 ], indirect=["root"])
-def test_multiple_tabs(browser: Browser, server: Server, update_server: UpdateServer, expected, addon_path):
+def test_multiple_tabs(browser, server, expected, addon_path, enrollments):
     """
     Tests that concurrent errors in separate tabs don't conflict with each
     other: a corrupted script should be treated as such despite a simultaneous
     verification error in another tab.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
     with server.wait_for({"/js/alert.js"}):
         browser.execute(
             f"window.open('{server.url()}');"
@@ -240,7 +239,7 @@ def test_multiple_tabs(browser: Browser, server: Server, update_server: UpdateSe
         }, "ERR_WEBCAT_FILE_MISMATCH",
         id="non_enrolled_loads_enrolled_subresource_test"),
 ], indirect=["root"])
-def test_non_enrolled_subresource(browser: Browser, server: Server, update_server: UpdateServer, expected, addon_path, dnsnames, non_enrolled_dnsnames):
+def test_non_enrolled_subresource(browser, server, expected, addon_path, enrollments, dnsnames, non_enrolled_dnsnames):
     """
     Tests that a subresource from an enrolled origin on a non-enrolled page is
     verified correctly: when the enrolled subresource is corrupted, the
@@ -259,7 +258,7 @@ def test_non_enrolled_subresource(browser: Browser, server: Server, update_serve
         headers={"content-security-policy": "script-src *"},
     )
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
     with server.wait_for({"/js/alert.js"}):
         browser.navigate(non_enrolled_url)
     browser.assert_page_text(expected)
@@ -270,16 +269,16 @@ def test_non_enrolled_subresource(browser: Browser, server: Server, update_serve
     pytest.param("tbb", True, id="tbb"),
     pytest.param("tbb_safer", True, id="tbb_safer"),
 ], indirect=["browser"])
-@pytest.mark.parametrize("in_frame, first_party", [
-    pytest.param(False, "https://frame.nonenrolled.localhost:8443", id="plain"),
-    pytest.param(True, "https://nonenrolled.localhost:8443", id="in_frame"),
+@pytest.mark.parametrize("in_frame", [
+    pytest.param(False, id="plain"),
+    pytest.param(True, id="in_frame"),
 ])
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", {
         "access-control-allow-origin": "*",
     }, FRAMEHOST_HOOK),
 ], indirect=["root"])
-def test_non_enrolled_sharedworker(root, browser: Browser, server: Server, update_server: UpdateServer, addon_path, dnsnames, non_enrolled_dnsnames, incognito, in_frame, first_party):
+def test_non_enrolled_sharedworker(root, browser, server, addon_path, enrollments, dnsnames, non_enrolled_dnsnames, incognito, in_frame):
     """
     Tests that requests to an enrolled origin from a non-enrolled SharedWorker
     access the correct cache partition.
@@ -293,8 +292,7 @@ def test_non_enrolled_sharedworker(root, browser: Browser, server: Server, updat
     )
     server.hooks["/Readme.md"] = Hook(open(f"{root}/Readme.md", "rb").read(), headers=EXPECTED_CSP)
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     with server.wait_for({"/Readme.md"}):
         browser.navigate(non_enrolled_url)
     browser.execute("var keys; state.origins.keys().then(k => keys = k);", in_extension=True)
@@ -315,7 +313,7 @@ def test_non_enrolled_sharedworker(root, browser: Browser, server: Server, updat
             "/js/load_serviceworker.js": b"",
         }, id="worker_first_party_without_hooks_test-in_frame"),
 ], indirect=["root"])
-def test_worker_first_party_without_hooks(browser: Browser, server: Server, update_server: UpdateServer, addon_path, dnsnames, non_enrolled_dnsnames, incognito):
+def test_worker_first_party_without_hooks(browser, server, addon_path, enrollments, dnsnames, non_enrolled_dnsnames, incognito):
     """
     Dedicated Worker subresources of an enrolled frame are partitioned under
     the embedding first party with the content scripts unregistered, so
@@ -324,8 +322,7 @@ def test_worker_first_party_without_hooks(browser: Browser, server: Server, upda
     documentUrl.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     # Remove the document_start hooks before loading
     browser.execute("var unregistered = false; browser.scripting.unregisterContentScripts().then(() => unregistered = true);", in_extension=True)
     deadline = monotonic() + 10
@@ -364,15 +361,14 @@ def test_worker_first_party_without_hooks(browser: Browser, server: Server, upda
         "nonenrolled.localhost", False,
         id="delegation_rejected_test"),
 ], indirect=["root"])
-def test_delegation(browser: Browser, server: Server, update_server: UpdateServer, delegated_fqdn, should_verify, paths_to_wait, addon_path, dnsnames):
+def test_delegation(browser, server, delegated_fqdn, should_verify, paths_to_wait, addon_path, enrollments, dnsnames):
     """
     Tests that verification can be delegated to a different origin's
     enrollment. Delegating to a non-enrolled origin is not allowed.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    # Subscribe before navigation so we don't miss the "Setting ok icon" line
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
+
     with server.wait_for(paths_to_wait):
         browser.navigate(f"{server.url(dnsnames[0])}/")
 
@@ -405,7 +401,7 @@ def test_delegation(browser: Browser, server: Server, update_server: UpdateServe
     pytest.param("cases/testapp", EXPECTED_CSP, {}, "Hello v2!", {},
         id="mismatch_refresh_test"),
 ], indirect=["root"])
-def test_version_refresh(browser: Browser, server: Server, update_server: UpdateServer, bundle_generator, expected, paths_to_wait, addon_path, root, signal):
+def test_version_refresh(browser, server, bundle_generator, enrollments, expected, paths_to_wait, addon_path, root, signal):
     """
     Tests that a server can update its manifest during an active session,
     either announcing it with x-webcat-version or letting the hash mismatch
@@ -414,7 +410,7 @@ def test_version_refresh(browser: Browser, server: Server, update_server: Update
     """
     # Load v0.1: server serves the bundle that the `root` fixture signed.
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
     with server.wait_for(paths_to_wait):
         browser.navigate(server.url())
     browser.assert_page_text("Hello!")
@@ -462,7 +458,7 @@ def test_version_refresh(browser: Browser, server: Server, update_server: Update
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
-def test_bundle_redirect(browser: Browser, server: Server, update_server: UpdateServer, addon_path, root, dnsnames, non_enrolled_dnsnames):
+def test_bundle_redirect(browser, server, addon_path, root, enrollments, dnsnames, non_enrolled_dnsnames):
     """
     Tests that the extension blocks HTTP redirects on bundle fetch. The tab
     associated with the fetch should display an error when the bundle URL
@@ -474,7 +470,7 @@ def test_bundle_redirect(browser: Browser, server: Server, update_server: Update
         bundle = f.read()
     server.hooks[target] = Hook(bundle, type="application/json")
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
 
     # A cross-origin redirect of the bundle fetch must be cancelled before it
     # is followed: validation fails and the target is never requested
@@ -497,7 +493,7 @@ def test_bundle_redirect(browser: Browser, server: Server, update_server: Update
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK | {}),
 ], indirect=["root"])
-def test_default_fallback(browser: Browser, server: Server, update_server: UpdateServer, addon_path, root, dnsnames):
+def test_default_fallback(browser, server, addon_path, root, enrollments, dnsnames):
     """
     Tests fallback hash behavior. Top-level navigations to paths not present in
     the manifest are allowed if the contents match a fallback; loading
@@ -511,8 +507,7 @@ def test_default_fallback(browser: Browser, server: Server, update_server: Updat
     server.hooks["/stale-dir/"] = Hook(index, type="text/html")
     server.hooks["/js/not-in-manifest.js"] = Hook(index, type="text/javascript")
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
 
     # A main_frame navigation to a path missing from the manifest falls back
     # to default_fallback and verifies
@@ -572,7 +567,7 @@ parent.postMessage({ results }, "*");
     # Control: stock Firefox lets a same-site frame merge origins, so the case above isn't vacuous
     pytest.param("nonenrolled.localhost", False, False, id="non_enrolled_parent"),
 ])
-def test_same_site_frame_isolation(browser: Browser, server: Server, update_server: UpdateServer, addon_path, parent, isolated, historical_cluster):
+def test_same_site_frame_isolation(browser, server, addon_path, enrollments, parent, isolated, historical_cluster):
     """
     Tests that Origin Agent Clustering (OAC) is enforced correctly: A framed
     subdomain should not be able to access its parent even if both frames opt
@@ -586,7 +581,7 @@ def test_same_site_frame_isolation(browser: Browser, server: Server, update_serv
         with server.wait_for({page, "/oac/frame.html"}):
             browser.navigate(url)
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
+    update_enrollments(browser, enrollments)
     with server.wait_for({page, "/oac/frame.html"} if not historical_cluster else {page}):
         browser.navigate(url)
     if historical_cluster:
@@ -614,7 +609,7 @@ def test_same_site_frame_isolation(browser: Browser, server: Server, update_serv
 @pytest.mark.parametrize("root, headers, hooks", [
     ("cases/testapp", EXPECTED_CSP, {}),
 ], indirect=["root"])
-def test_config_paths(browser: Browser, update_server: UpdateServer, addon_path):
+def test_config_paths(browser, addon_path, enrollments):
     """
     Tests that the configured paths of the extension all resolve. Bundled data,
     the static hook script, the error page, and icons must all be present, even
@@ -622,8 +617,7 @@ def test_config_paths(browser: Browser, update_server: UpdateServer, addon_path)
     relocated.
     """
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
     browser.execute(
         "var results; (async () => {"
         "  const c = state.config;"

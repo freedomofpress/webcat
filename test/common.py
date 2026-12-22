@@ -1,4 +1,6 @@
 import os
+import json
+from time import sleep
 from helpers import Hook
 
 WEBCAT_ICON = Hook(
@@ -95,3 +97,14 @@ def setdiff(a: list, b: list):
         except:
             pass
     return a
+
+def update_enrollments(browser, enrollments):
+    browser.execute(f"""
+        updated = false;
+        updater.mockEnrollments({json.dumps(enrollments)});
+        updater.update().then(() => updated = true);
+    """, in_extension=True)
+    updated = False
+    while updated is not True:
+        sleep(.2)
+        updated = browser.execute("updated", in_extension=True)
