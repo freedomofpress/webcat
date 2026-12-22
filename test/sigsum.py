@@ -33,7 +33,6 @@ class BundleGenerator:
              "--policy-file", "trust_policy",
              "--threshold", "1",
              "--max-age", "15552000",
-             "--cas-url", "https://cas.demoelement.com",
              "--signer", hex1.stdout,
              "--signer", hex2.stdout,
              "--output", "enrollment.json"],
@@ -61,6 +60,7 @@ class BundleGenerator:
             cwd=self.tmp, check=True)
         run(["webcat", "manifest", "sign",
              "--policy-file", "trust_policy",
+             "-e", "enrollment.json",
              "-i", "manifest_unsigned.json",
              "-k", "key1",
              "-o", "manifest.json"],
