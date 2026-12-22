@@ -11,6 +11,7 @@ import {
   getFQDN,
   isExtensionRequest,
   isSameOriginURL,
+  validateProtocolAndPort,
 } from "./../../src/webcat/utils";
 
 const mockRemove = vi.fn();
@@ -41,6 +42,53 @@ describe("getFQDN", () => {
 
   it("should throw an error for invalid URLs", () => {
     expect(() => getFQDN("not-a-url")).toThrow();
+  });
+});
+
+describe("validateProtocolAndPort", () => {
+  it("allows https with default port", () => {
+    const url = new URL("https://example.com");
+    expect(validateProtocolAndPort(url)).toBe(true);
+  });
+
+  it("allows https with explicit port 443", () => {
+    const url = new URL("https://example.com:443");
+    expect(validateProtocolAndPort(url)).toBe(true);
+  });
+
+  it("allows http with default port", () => {
+    const url = new URL("http://example.com");
+    expect(validateProtocolAndPort(url)).toBe(true);
+  });
+
+  it("allows http with explicit port 80", () => {
+    const url = new URL("http://example.com:80");
+    expect(validateProtocolAndPort(url)).toBe(true);
+  });
+
+  it("rejects https with a non-standard port", () => {
+    const url = new URL("https://example.com:8443");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects http with a non-standard port", () => {
+    const url = new URL("http://example.com:8080");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects unsupported protocol (ftp)", () => {
+    const url = new URL("ftp://example.com");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects unsupported protocol (file)", () => {
+    const url = new URL("file:///etc/passwd");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects data: URLs", () => {
+    const url = new URL("data:text/plain,hello");
+    expect(validateProtocolAndPort(url)).toBe(false);
   });
 });
 
