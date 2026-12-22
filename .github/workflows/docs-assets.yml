@@ -1,0 +1,99 @@
+name: Docs assets
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  MOZ_LEGACY_HOME: 1
+
+jobs:
+  # Captures the screenshots and the error code tables that the user docs embed
+  capture:
+    runs-on: ubuntu-latest
+    name: Screenshots and error codes
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Install Firefox ESR
+        uses: browser-actions/setup-firefox@v1
+        with:
+          firefox-version: latest-esr
+
+      - name: Initialize Firefox profile
+        run: |
+          firefox --headless -CreateProfile "default" 2>/dev/null || true
+          timeout 5 firefox --headless || true
+
+      - name: Build the production extension
+        run: make -C extension package
+
+      - name: Capture the screenshots
+        run: |
+          make -C test install
+          cd test && .venv/bin/python screenshots.py --addon ../dist/webcat-extension.zip --out ../dist/docs-assets
+
+      - name: Generate the error code tables
+        run: node extension/scripts/error-codes.ts > dist/docs-assets/error-codes.md
+
+      - name: Upload the assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-assets
+          path: dist/docs-assets
+
+  # On a release tag, opens a pull request on webcat-docs with the assets.
+  # DOCS_PR_TOKEN is a fine-grained token for freedomofpress/webcat-docs with
+  # read and write access to contents and pull requests.
+  docs-pr:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: capture
+    runs-on: ubuntu-latest
+    name: Open the docs pull request
+
+    steps:
+      - name: Checkout webcat-docs
+        uses: actions/checkout@v7
+        with:
+          repository: freedomofpress/webcat-docs
+          token: ${{ secrets.DOCS_PR_TOKEN }}
+
+      - name: Download the assets
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-assets
+          path: assets
+
+      - name: Commit the assets and open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_PR_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mv assets/error-codes.md webcat-documentation/src/error-codes.md
+          mv assets/*.png webcat-documentation/src/screenshots/
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git checkout -b "release-$TAG"
+          git add webcat-documentation/src
+          git commit -m "Update the extension screenshots and error codes for $TAG"
+          git push origin "release-$TAG"
+          gh pr create --fill --body "Screenshots and error code tables captured from freedomofpress/webcat $TAG. Still checked by hand: the supported browsers and the demo domains in for-users.md."

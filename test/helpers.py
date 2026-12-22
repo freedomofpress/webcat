@@ -41,6 +41,7 @@ from geckordp.actors.addon.addons import AddonsActor
 from geckordp.actors.descriptors.tab import TabActor
 from geckordp.actors.descriptors.web_extension import WebExtensionActor
 from geckordp.actors.root import RootActor
+from geckordp.actors.screenshot import ScreenshotActor
 from geckordp.actors.web_console import WebConsoleActor
 from geckordp.actors.events import Events
 from geckordp.actors.targets.window_global import WindowGlobalActor
@@ -103,6 +104,8 @@ class Browser:
         profile.set_config("browser.startup.couldRestoreSession.count", -1)
         profile.set_config("dom.disable_open_during_load", False)
         profile.set_config("termsofuse.bypassNotification", True)
+        profile.set_config("termsofuse.acceptedVersion", 5)
+        profile.set_config("termsofuse.acceptedDate", "1766000000000")
         for key, value in additional_configs.items():
             profile.set_config(key, value)
         logging.info(f"Profile {self.profile_name} created.")
@@ -282,6 +285,15 @@ class Browser:
 
     def current_tab(self):
         return self.root.current_tab()
+
+    def screenshot(self, path):
+        """Save the whole browser window, toolbar included, as a PNG."""
+        parent = next(p for p in self.client.send_receive({"to": "root", "type": "listProcesses"})["processes"] if p["isParent"])
+        window = self.client.send_receive({"to": parent["actor"], "type": "getTarget"})["process"]
+        # shortcut: Firefox renders only the first capture per session, later ones are blank; use a fresh browser per shot
+        shot = ScreenshotActor(self.client, self.root.get_root()["screenshotActor"]).capture(
+            browsing_context_id=window["browsingContextID"], fullpage=False, delay_sec=1)
+        Path(path).write_bytes(b64decode(shot["value"]["data"].split(",", 1)[1]))
 
     def navigate(self, url):
         current_tab = self.current_tab()
