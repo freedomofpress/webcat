@@ -66,5 +66,5 @@ export const defaults = {
 /** @internal */
 export const test: WebcatConfig = Object.assign(Object.assign({}, defaults), {
   originCacheSize: 2,
-  endpoint: "http://localhost:1234/",
+  endpoint: globalThis.browser?.runtime?.getURL?.("updates/"),
 });

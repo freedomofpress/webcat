@@ -6,7 +6,7 @@ import canonicaljson
 import hashlib
 import logging
 
-from helpers import Browser, UpdateServer, Server, TorBrowser, FenixBrowser, generate_ssl_cert
+from helpers import Browser, Server, TorBrowser, FenixBrowser, generate_ssl_cert
 from sigsum import BundleGenerator
 from pytest_benchmark.fixture import BenchmarkFixture
 
@@ -137,18 +137,16 @@ def bundle_path():
     return None
 
 @pytest.fixture(scope="function")
-def update_server(bundle_path, root, dnsnames):
-    us = UpdateServer()
-    us.start()
+def enrollments(bundle_path, root, dnsnames):
+    enrollments = {}
     with open(bundle_path if bundle_path is not None else f'{root}/.well-known/webcat/bundle.json') as bundle:
         enrollment = json.load(bundle)["enrollment"]
-        canonical_enrollment = canonicaljson.encode_canonical_json(enrollment)
-        enrollment_hash = hashlib.sha256(canonical_enrollment).hexdigest()
-        us.set("127.0.0.1", enrollment_hash)
+        enrollment = canonicaljson.encode_canonical_json(enrollment)
+        hash = hashlib.sha256(enrollment).hexdigest()
+        enrollments["127.0.0.1"] = hash
         for name in dnsnames:
-            us.set(name, enrollment_hash)
-    yield us
-    us.stop()
+            enrollments[name] = hash
+    return enrollments
 
 @pytest.fixture(scope="session")
 def bundle_generator():

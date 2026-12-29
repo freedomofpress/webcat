@@ -8,7 +8,7 @@ from time import sleep
 import pytest
 
 from common import *
-from helpers import Browser, Hook, Server, UpdateServer
+from helpers import Browser, Hook
 
 BUNDLE_PATH = "/.well-known/webcat/bundle.json"
 
@@ -89,7 +89,7 @@ def forget_site(browser: Browser, host):
 @pytest.mark.parametrize("root, headers, hooks", [
     pytest.param("cases/testapp", EXPECTED_CSP, FRAMEHOST_HOOK),
 ], indirect=["root"])
-def test_baseline_downgrade_and_history(browser: Browser, server: Server, update_server: UpdateServer, bundle_generator, addon_path, root, dnsnames, non_enrolled_dnsnames):
+def test_baseline_downgrade_and_history(browser, server, bundle_generator, addon_path, root, enrollments, dnsnames, non_enrolled_dnsnames):
     """
     A site that served v0.2 is refused when it serves v0.1 again, in the
     partition that saw v0.2 only. Deleting one of the site's pages from history
@@ -104,8 +104,7 @@ def test_baseline_downgrade_and_history(browser: Browser, server: Server, update
     v2_bundle, v2_index = sign_v2(root, bundle_generator)
 
     browser.install_extension(addon_path)
-    update_server.wait_for_update()
-    browser.attach_extension_console()
+    update_enrollments(browser, enrollments)
 
     # Every navigation gets its own query so the browser cache never answers
     # v0.1 top-level on two pages, and embedded under a non-enrolled site
