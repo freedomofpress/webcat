@@ -6,7 +6,11 @@ import {
 } from "./bundle";
 import { WebcatError } from "./errors";
 
-export type CachePartition = { firstParty: string; incognito: boolean };
+export type CachePartition = {
+  firstParty: string;
+  /** Container the request belongs to; "firefox-private" for private windows */
+  cookieStoreId: string;
+};
 
 export type OriginStateObject = {
   status: "verified_manifest";
@@ -36,6 +40,7 @@ export interface OriginState {
     manifest?: Manifest,
     signatures?: SigsumSignatures | SigstoreSignatures,
   ): Promise<void | number>;
+  verifyBaseline(fqdn: string): Promise<void>;
   verifyCSP(csp: string, pathname: string): boolean;
 
   isRequestSent(): boolean;
@@ -46,9 +51,12 @@ export interface OriginState {
 
 export type OriginStateVerifiedEnrollment = OriginState & {
   enrollment: Enrollment;
+  manifest: undefined;
+  error: undefined;
 };
 export type OriginStateVerifiedManifest = OriginState & {
   manifest: Manifest;
+  error: undefined;
   validUntil: number;
   toPOJO(): OriginStateObject;
 };

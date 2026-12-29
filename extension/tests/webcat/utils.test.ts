@@ -7,14 +7,11 @@ vi.mock("../../src/browser/permissions", () => ({
 }));
 
 import {
-  arraysEqual,
   clearBrowserCaches,
   getFQDN,
-  getFQDNSafe,
   isExtensionRequest,
-  isNewerSemver,
   isSameOriginURL,
-  SHA256,
+  validateProtocolAndPort,
 } from "./../../src/webcat/utils";
 
 const mockRemove = vi.fn();
@@ -48,33 +45,50 @@ describe("getFQDN", () => {
   });
 });
 
-describe("getFQDNSafe", () => {
-  it("should extract the hostname from a valid URL with a scheme", () => {
-    expect(getFQDNSafe("https://example.com/path")).toBe("example.com");
-    expect(getFQDNSafe("http://sub.domain.example.com:8080/test")).toBe(
-      "sub.domain.example.com",
-    );
+describe("validateProtocolAndPort", () => {
+  it("allows https with default port", () => {
+    const url = new URL("https://example.com");
+    expect(validateProtocolAndPort(url)).toBe(true);
   });
 
-  it("should prepend https and extract hostname for URLs without a scheme", () => {
-    expect(getFQDNSafe("example.com")).toBe("example.com");
-    expect(getFQDNSafe("sub.domain.example.com")).toBe(
-      "sub.domain.example.com",
-    );
+  it("allows https with explicit port 443", () => {
+    const url = new URL("https://example.com:443");
+    expect(validateProtocolAndPort(url)).toBe(true);
   });
 
-  it("should handle URLs with query parameters and fragments", () => {
-    expect(getFQDNSafe("example.com?query=123#fragment")).toBe("example.com");
-    expect(getFQDNSafe("https://example.com?query=123#fragment")).toBe(
-      "example.com",
-    );
+  it("allows http with default port", () => {
+    const url = new URL("http://example.com");
+    expect(validateProtocolAndPort(url)).toBe(true);
   });
 
-  it("should throw an error for clearly invalid URLs", () => {
-    expect(() => getFQDNSafe("not a valid url")).toThrow();
-    expect(() => getFQDNSafe("http://")).toThrow();
-    expect(() => getFQDNSafe("https://")).toThrow();
-    expect(() => getFQDNSafe("")).toThrow();
+  it("allows http with explicit port 80", () => {
+    const url = new URL("http://example.com:80");
+    expect(validateProtocolAndPort(url)).toBe(true);
+  });
+
+  it("rejects https with a non-standard port", () => {
+    const url = new URL("https://example.com:8443");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects http with a non-standard port", () => {
+    const url = new URL("http://example.com:8080");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects unsupported protocol (ftp)", () => {
+    const url = new URL("ftp://example.com");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects unsupported protocol (file)", () => {
+    const url = new URL("file:///etc/passwd");
+    expect(validateProtocolAndPort(url)).toBe(false);
+  });
+
+  it("rejects data: URLs", () => {
+    const url = new URL("data:text/plain,hello");
+    expect(validateProtocolAndPort(url)).toBe(false);
   });
 });
 
@@ -242,102 +256,10 @@ describe("isExtensionRequest", () => {
   });
 });
 
-describe("SHA256", () => {
-  it("should correctly hash a string input", async () => {
-    const hashBuffer = await SHA256("test");
-    const hashHex = arrayBufferToHex(hashBuffer);
-    expect(hashHex).toBe(
-      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    );
-  });
-
-  it("should correctly hash a Uint8Array input", async () => {
-    const input = new TextEncoder().encode("test");
-    const hashBuffer = await SHA256(input);
-    const hashHex = arrayBufferToHex(hashBuffer);
-    expect(hashHex).toBe(
-      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    );
-  });
-
-  it("should correctly hash an ArrayBuffer input", async () => {
-    const input = new TextEncoder().encode("test").buffer;
-    const hashBuffer = await SHA256(input);
-    const hashHex = arrayBufferToHex(hashBuffer);
-    expect(hashHex).toBe(
-      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    );
-  });
-});
-
 describe("arrayBufferToHex", () => {
   it("should convert an ArrayBuffer to a hexadecimal string", () => {
     const buffer = new Uint8Array([0, 255, 16, 32]).buffer;
     expect(arrayBufferToHex(buffer)).toBe("00ff1020");
-  });
-});
-
-describe("arraysEqual", () => {
-  it("should return true for identical arrays", () => {
-    const a = new Uint8Array([1, 2, 3]);
-    const b = new Uint8Array([1, 2, 3]);
-    expect(arraysEqual(a, b)).toBe(true);
-  });
-
-  it("should return false for arrays with different lengths", () => {
-    const a = new Uint8Array([1, 2, 3]);
-    const b = new Uint8Array([1, 2, 3, 4]);
-    expect(arraysEqual(a, b)).toBe(false);
-  });
-
-  it("should return false for arrays with different values", () => {
-    const a = new Uint8Array([1, 2, 3]);
-    const b = new Uint8Array([3, 2, 1]);
-    expect(arraysEqual(a, b)).toBe(false);
-  });
-});
-
-describe("isNewerSemver", () => {
-  it("should return true for newer patch versions", () => {
-    expect(isNewerSemver("1.2.4", "1.2.3")).toBe(true);
-    expect(isNewerSemver("1.2.4", "1.2")).toBe(true);
-  });
-
-  it("should return true for newer minor versions", () => {
-    expect(isNewerSemver("1.3.3", "1.2.3")).toBe(true);
-    expect(isNewerSemver("1.3.3", "1.2")).toBe(true);
-    expect(isNewerSemver("1.3", "1.2.3")).toBe(true);
-    expect(isNewerSemver("1.3.3", "1")).toBe(true);
-  });
-
-  it("should return true for newer major versions", () => {
-    expect(isNewerSemver("2.2.3", "1.2.3")).toBe(true);
-    expect(isNewerSemver("2", "1.2.3")).toBe(true);
-    expect(isNewerSemver("2.2.3", "1")).toBe(true);
-  });
-
-  it("should return false for the same version", () => {
-    expect(isNewerSemver("1.2.3", "1.2.3")).toBe(false);
-    expect(isNewerSemver("1.0.0", "1")).toBe(false);
-    expect(isNewerSemver("1", "1.0.0")).toBe(false);
-  });
-
-  it("should return false for older major versions", () => {
-    expect(isNewerSemver("1.2.3", "2.2.3")).toBe(false);
-    expect(isNewerSemver("1.3.3", "2.2.3")).toBe(false);
-    expect(isNewerSemver("1.2.4", "2.2.3")).toBe(false);
-    expect(isNewerSemver("1.3.4", "2.2.3")).toBe(false);
-    expect(isNewerSemver("1.3.4", "2.2.3")).toBe(false);
-  });
-
-  it("should return false for older minor versions", () => {
-    expect(isNewerSemver("1.2.3", "1.3.3")).toBe(false);
-    expect(isNewerSemver("1.2.4", "1.3.3")).toBe(false);
-  });
-
-  it("should return false for an older patch version", () => {
-    expect(isNewerSemver("1.2.3", "1.2.4")).toBe(false);
-    expect(isNewerSemver("1.2", "1.2.4")).toBe(false);
   });
 });
 

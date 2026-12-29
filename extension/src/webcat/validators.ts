@@ -1,4 +1,9 @@
 import {
+  base64UrlToUint8Array,
+  stringToUint8Array,
+  Uint8ArrayToString,
+} from "@freedomofpress/crypto-browser";
+import {
   AllOf,
   EXTENSION_OID_OTHERNAME,
   PolicyError,
@@ -25,8 +30,7 @@ import {
   RawPublicKey,
 } from "@freedomofpress/sigsum/dist/types";
 
-import { canonicalize } from "./canonicalize";
-import { base64UrlToUint8Array, stringToUint8Array } from "./encoding";
+import { canonicalForm } from "./canonicalize";
 import {
   Manifest,
   SigstoreEnrollment,
@@ -36,8 +40,14 @@ import {
 } from "./interfaces/bundle";
 import { WebcatError, WebcatErrorCode } from "./interfaces/errors";
 import { parseContentSecurityPolicy } from "./parsers";
+import {
+  manifestSchema,
+  sigstoreEnrollmentSchema,
+  sigsumEnrollmentSchema,
+  validate,
+} from "./schema";
 
-/** The CSP directives WEBCAT restricts, plus child-src, read to decide whether worker-src is required. */
+/** The CSP directives WEBCAT restricts, plus child-src and frame-src, read to decide whether worker-src and sandbox are required. */
 export enum CspDirective {
   DefaultSrc = "default-src",
   ScriptSrc = "script-src",
@@ -50,6 +60,7 @@ export enum CspDirective {
   ChildSrc = "child-src",
   FrameSrc = "frame-src",
   WorkerSrc = "worker-src",
+  Sandbox = "sandbox",
 }
 
 /**
@@ -65,6 +76,7 @@ export const RESTRICTED_DIRECTIVES: CspDirective[] = [
   CspDirective.StyleSrcAttr,
   CspDirective.ObjectSrc,
   CspDirective.WorkerSrc,
+  CspDirective.Sandbox,
 ];
 
 export interface CspError {
@@ -108,6 +120,21 @@ export function cspErrors(csp: string): CspError[] {
     source_keywords.UnsafeHashes,
   ];
 
+  // Every sandbox flag but the ones that let a frame leave its box:
+  // allow-top-navigation*, allow-popups-to-escape-sandbox.
+  const sandbox_flags = [
+    "allow-scripts",
+    "allow-same-origin",
+    "allow-forms",
+    "allow-popups",
+    "allow-modals",
+    "allow-downloads",
+    "allow-pointer-lock",
+    "allow-orientation-lock",
+    "allow-presentation",
+    "allow-storage-access-by-user-activation",
+  ];
+
   // See https://github.com/freedomofpress/webcat/issues/101
   if (csp.includes(",")) {
     return [{ message: `CSP contains a comma: ${csp}` }];
@@ -141,7 +168,7 @@ export function cspErrors(csp: string): CspError[] {
   // allowed keyword or, with `hashes`, a hash-source.
   function validateDirective(
     directive: CspDirective,
-    allowed_keywords: source_keywords[],
+    allowed_keywords: string[],
     hashes = false,
     optional = default_src_is_none,
   ) {
@@ -155,7 +182,7 @@ export function cspErrors(csp: string): CspError[] {
     for (const src of list ?? []) {
       const lower = src.toLowerCase();
       if (
-        !(allowed_keywords as string[]).includes(lower) &&
+        !allowed_keywords.includes(lower) &&
         !(hashes && hash_source.test(src))
       ) {
         errors.push({
@@ -202,6 +229,29 @@ export function cspErrors(csp: string): CspError[] {
     default_src_is_none && !parsedCSP.has(CspDirective.ChildSrc),
   );
 
+  // Step 6: a document that may frame another origin must carry a sandbox
+  // directive: its sandboxing flags are inherited by every frame and popup
+  // it creates, and a frame can only add restrictions. Flags that would let
+  // a frame navigate the top-level document or open an unsandboxed window
+  // cannot be lifted. Same-origin frames run under this manifest and need
+  // no floor. See https://github.com/freedomofpress/webcat/issues/269
+  const frame_src = parsedCSP.get(CspDirective.FrameSrc) ??
+    parsedCSP.get(CspDirective.ChildSrc) ??
+    parsedCSP.get(CspDirective.DefaultSrc) ?? ["*"];
+  const frames_other_origin = frame_src.some(
+    (src) =>
+      ![source_keywords.None, source_keywords.Self].includes(
+        src.toLowerCase() as source_keywords,
+      ),
+  );
+  if (frames_other_origin && !parsedCSP.has(CspDirective.Sandbox)) {
+    errors.push({
+      directive: CspDirective.Sandbox,
+      message: `frames may load from another origin, and ${CspDirective.Sandbox} is not defined.`,
+    });
+  }
+  validateDirective(CspDirective.Sandbox, sandbox_flags, false, true);
+
   return errors;
 }
 
@@ -222,7 +272,7 @@ export async function witnessTimestampsFromCosignedTreeHead(
   const compiled = parseCompiledPolicy(compiledPolicy);
   const logs = await importAndHashAll(compiled.logsRaw);
   const witnesses = await importAndHashAll(compiled.witnessesRaw);
-  const cosignedTreeHead: CosignedTreeHead = await parseCosignedTreeHead(
+  const cosignedTreeHead: CosignedTreeHead = parseCosignedTreeHead(
     treeHead.split("\n"),
   );
 
@@ -276,147 +326,32 @@ export async function witnessTimestampsFromCosignedTreeHead(
 
 export function validateSigsumEnrollment(
   enrollment: SigsumEnrollment,
+  minSchema = 0,
 ): WebcatError | null {
-  if (typeof enrollment.policy !== "string") {
-    return new WebcatError(WebcatErrorCode.Enrollment.POLICY_MALFORMED);
-  }
-
-  if (enrollment.policy.length === 0 || enrollment.policy.length > 8192) {
-    return new WebcatError(WebcatErrorCode.Enrollment.POLICY_LENGTH);
-  }
-
-  if (!Array.isArray(enrollment.signers)) {
-    return new WebcatError(WebcatErrorCode.Enrollment.SIGNERS_MALFORMED);
-  }
-
-  if (enrollment.signers.length === 0) {
-    return new WebcatError(WebcatErrorCode.Enrollment.SIGNERS_EMPTY);
-  }
-
-  for (const key of enrollment.signers) {
-    if (typeof key !== "string") {
-      return new WebcatError(WebcatErrorCode.Enrollment.SIGNERS_KEY_MALFORMED, [
-        String(key),
-      ]);
-    }
-  }
-
-  if (
-    typeof enrollment.threshold !== "number" ||
-    !Number.isInteger(enrollment.threshold) ||
-    enrollment.threshold < 1
-  ) {
-    return new WebcatError(WebcatErrorCode.Enrollment.THRESHOLD_MALFORMED);
-  }
-
-  if (enrollment.threshold > enrollment.signers.length) {
-    return new WebcatError(WebcatErrorCode.Enrollment.THRESHOLD_IMPOSSIBLE);
-  }
-
-  if (
-    typeof enrollment.max_age !== "number" ||
-    !Number.isFinite(enrollment.max_age)
-  ) {
-    return new WebcatError(WebcatErrorCode.Enrollment.MAX_AGE_MALFORMED);
-  }
-
-  if (
-    typeof enrollment.logs !== "object" ||
-    enrollment.logs === null ||
-    Object.keys(enrollment.logs).length === 0
-  ) {
-    return new WebcatError(WebcatErrorCode.Enrollment.LOGS_MALFORMED);
-  }
-
-  for (const [pubkey, url] of Object.entries(enrollment.logs)) {
-    if (typeof pubkey !== "string" || typeof url !== "string") {
-      return new WebcatError(WebcatErrorCode.Enrollment.LOGS_MALFORMED);
-    }
-  }
-
-  return null;
+  return validate(enrollment, sigsumEnrollmentSchema, minSchema);
 }
 
 export function validateSigstoreEnrollment(
   enrollment: SigstoreEnrollment,
+  minSchema = 0,
 ): WebcatError | null {
-  // Trusted root is mandatory
-  if (!enrollment.trusted_root) {
-    return new WebcatError(WebcatErrorCode.Enrollment.TRUSTED_ROOT_MISSING);
-  }
-
-  if (
-    typeof enrollment.claims !== "object" ||
-    enrollment.claims === null ||
-    Array.isArray(enrollment.claims)
-  ) {
-    return new WebcatError(WebcatErrorCode.Enrollment.CLAIMS_MISSING);
-  }
-
-  if (Object.keys(enrollment.claims).length < 1) {
-    return new WebcatError(WebcatErrorCode.Enrollment.CLAIMS_EMPTY);
-  }
-
-  for (const [oid, value] of Object.entries(enrollment.claims)) {
-    if (typeof oid !== "string" || oid.length < 1) {
-      return new WebcatError(WebcatErrorCode.Enrollment.CLAIMS_MALFORMED);
-    }
-    if (typeof value !== "string" || value.length < 1) {
-      return new WebcatError(WebcatErrorCode.Enrollment.CLAIMS_MALFORMED, [
-        String(oid),
-      ]);
-    }
-  }
-
-  if (
-    typeof enrollment.max_age !== "number" ||
-    !Number.isFinite(enrollment.max_age)
-  ) {
-    return new WebcatError(WebcatErrorCode.Enrollment.MAX_AGE_MALFORMED);
-  }
-
-  return null;
+  return validate(enrollment, sigstoreEnrollmentSchema, minSchema);
 }
 
-// File hashes are SHA-256 digests in unpadded base64url, as response.ts
-// decodes them. The last character carries two padding bits, which must be
-// zero for the encoding to be canonical.
-const SHA256_BASE64URL = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+export function validateManifest(
+  manifest: Manifest,
+  minSchema = 0,
+): WebcatError | null {
+  return validate(manifest, manifestSchema, minSchema);
+}
 
-export function validateManifest(manifest: Manifest): WebcatError | null {
-  if (!manifest.files || Object.keys(manifest.files).length < 1) {
-    return new WebcatError(WebcatErrorCode.Manifest.FILES_MISSING);
+/** The bytes the signatures cover; null when the dialect cannot encode the manifest. */
+export function signedBytes(manifest: Manifest): Uint8Array | null {
+  try {
+    return stringToUint8Array(canonicalForm(manifest));
+  } catch {
+    return null;
   }
-
-  for (const [path, hash] of Object.entries(manifest.files)) {
-    if (!SHA256_BASE64URL.test(hash)) {
-      return new WebcatError(WebcatErrorCode.Manifest.FILES_MALFORMED, [path]);
-    }
-  }
-
-  if (!manifest.default_csp) {
-    return new WebcatError(WebcatErrorCode.Manifest.DEFAULT_CSP_MISSING);
-  }
-
-  // Auditors find each fallback at /.well-known/webcat/<hash>; that is for the
-  // CLI or other auditing tools.
-  if (
-    manifest.fallback_hashes !== undefined &&
-    !(
-      Array.isArray(manifest.fallback_hashes) &&
-      manifest.fallback_hashes.every(
-        (h) => typeof h === "string" && SHA256_BASE64URL.test(h),
-      )
-    )
-  ) {
-    return new WebcatError(WebcatErrorCode.Manifest.FALLBACK_HASHES_MALFORMED);
-  }
-
-  if (!manifest.wasm) {
-    return new WebcatError(WebcatErrorCode.Manifest.WASM_MISSING);
-  }
-
-  return null;
 }
 
 export async function verifySigsumManifest(
@@ -434,13 +369,10 @@ export async function verifySigsumManifest(
   ) {
     return new WebcatError(WebcatErrorCode.Bundle.SIGNATURES_MISSING);
   }
-  // canonicalize returns null for a manifest it cannot encode.
-  const canonical = canonicalize(manifest);
-  if (canonical === null) {
+  const canonicalized = signedBytes(manifest);
+  if (canonicalized === null) {
     return new WebcatError(WebcatErrorCode.Manifest.VERIFY_FAILED);
   }
-  const canonicalized = stringToUint8Array(canonical);
-
   // The purpose of cloning the original list of signers is to have logic to ensure
   // that each signers can at most sign once. Since we are dealing with a lot of
   // transformations (hex, b64, etc) and any of these can have malleability, we want to
@@ -512,6 +444,12 @@ export async function verifySigsumManifest(
 
   const now = Math.floor(Date.now() / 1000);
 
+  if (timestamp > now + CLOCK_SKEW_SECONDS) {
+    return new WebcatError(WebcatErrorCode.Manifest.NOT_YET_VALID, [
+      String(timestamp),
+      String(now),
+    ]);
+  }
   // Freshness check
   if (now - timestamp > enrollment.max_age) {
     return new WebcatError(WebcatErrorCode.Manifest.EXPIRED, [
@@ -543,7 +481,7 @@ function decodeExtension(
   }
   try {
     const inner = ext.valueObj.subs?.[0];
-    return new TextDecoder().decode(inner?.value ?? ext.value);
+    return Uint8ArrayToString(inner?.value ?? ext.value);
   } catch {
     throw new PolicyError(`Unable to decode extension ${oid}`);
   }
@@ -636,9 +574,11 @@ class ClaimPolicy implements VerificationPolicy {
   }
 }
 
+const CLOCK_SKEW_SECONDS = 5 * 60;
+
 class CertFreshnessPolicy implements VerificationPolicy {
   validUntil = 0;
-  expired?: WebcatError;
+  error?: WebcatError;
   constructor(private maxAgeSeconds: number) {}
 
   verify(cert: X509Certificate): void {
@@ -646,8 +586,17 @@ class CertFreshnessPolicy implements VerificationPolicy {
     const issued = Math.floor(cert.notBefore.getTime() / 1000);
     const validUntil = issued + this.maxAgeSeconds;
 
+    if (issued > now + CLOCK_SKEW_SECONDS) {
+      this.error = new WebcatError(WebcatErrorCode.Manifest.NOT_YET_VALID, [
+        String(issued),
+        String(now),
+      ]);
+      throw new PolicyError(
+        `Signing certificate is from the future: issued at ${issued}, now ${now}`,
+      );
+    }
     if (now > validUntil) {
-      this.expired = new WebcatError(WebcatErrorCode.Manifest.EXPIRED, [
+      this.error = new WebcatError(WebcatErrorCode.Manifest.EXPIRED, [
         String(this.maxAgeSeconds),
         String(issued),
       ]);
@@ -722,13 +671,10 @@ export async function verifySigstoreManifest(
     return new WebcatError(WebcatErrorCode.Bundle.SIGNATURES_MISSING);
   }
 
-  // canonicalize returns null for a manifest it cannot encode.
-  const canonical = canonicalize(manifest);
-  if (canonical === null) {
+  const canonicalized = signedBytes(manifest);
+  if (canonicalized === null) {
     return new WebcatError(WebcatErrorCode.Manifest.VERIFY_FAILED);
   }
-  const canonicalized = stringToUint8Array(canonical);
-
   let verified = false;
   let verifiedBundle: SigstoreBundle | undefined;
   const errors: string[] = [];
@@ -756,7 +702,7 @@ export async function verifySigstoreManifest(
 
   if (!verified) {
     return (
-      freshnessPolicy.expired ??
+      freshnessPolicy.error ??
       new WebcatError(WebcatErrorCode.Manifest.VERIFY_FAILED, errors)
     );
   }

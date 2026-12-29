@@ -4,13 +4,19 @@ import pytest
 import json
 import canonicaljson
 import hashlib
+import logging
 
-from helpers import Browser, UpdateServer, Server, TorBrowser, generate_ssl_cert
+from helpers import Browser, UpdateServer, Server, TorBrowser, FenixBrowser, generate_ssl_cert
 from sigsum import BundleGenerator
 from pytest_benchmark.fixture import BenchmarkFixture
 
+logging.getLogger("geckordp").setLevel(logging.CRITICAL)
+logging.getLogger("psutil").setLevel(logging.CRITICAL)
+logging.getLogger().setLevel(logging.WARNING)
+
 _firefox_skips = {
     "corrupted_serviceworker_test-in_frame": "ServiceWorkers disabled in frames",
+    "corrupted_sharedworker_test-in_frame": "SharedWorkers of cross-site frames are cancelled",
 }
 
 _tbb_skips = {
@@ -35,6 +41,7 @@ _tbb_safer_skips = {
 }
 _tbb_safest_skips = {
     "in_frame": "JavaScript fully disabled at this security level",
+    "navigation_race": "JavaScript fully disabled at this security level",
     "no_wasm_test": "JavaScript fully disabled at this security level",
     "corrupted_js_test": "JavaScript fully disabled at this security level",
     "corrupted_worker_test": "JavaScript fully disabled at this security level",
@@ -44,8 +51,16 @@ _tbb_safest_skips = {
     "non_enrolled_loads_enrolled_subresource_test": "JavaScript fully disabled at this security level",
     "corrupted_js_with_cache_eviction_test": "JavaScript fully disabled at this security level",
 }
+_fenix_skips = {
+    # The opener loads a same-origin page that WEBCAT cancels while the popup's
+    # document is still pending. Fenix records the cancelled response's missing
+    # Origin-Agent-Cluster header as the origin's keying, so the popup is blocked
+    # with ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE rather than the file mismatch.
+    "corrupted_js_with_induced_error_test": "Fenix denies the popup an origin-keyed agent cluster",
+}
 _browser_skips = {
     "firefox": _firefox_skips,
+    "fenix": {**_firefox_skips, **_fenix_skips},
     "tbb": {**_firefox_skips, **_tbb_skips},
     "tbb_safer": {**_tbb_skips, **_tbb_safer_skips},
     "tbb_safest": {**_tbb_skips, **_tbb_safer_skips, **_tbb_safest_skips},
@@ -74,6 +89,10 @@ def pytest_addoption(parser):
     parser.addoption(
         "--iterations", type=int, default=20,
         help="Number of iterations per test"
+    )
+    parser.addoption(
+        "--base-addon", action="store", default=None,
+        help="live.py: zip built from the base commit, compared against --addon"
     )
 
 @pytest.fixture(scope="session")
@@ -163,6 +182,8 @@ def browser(request, ssl_cert, server, dnsnames, non_enrolled_dnsnames):
     cert_path, _ = ssl_cert
     if request.param == "firefox":
         b = Browser()
+    elif request.param == "fenix":
+        b = FenixBrowser()
     elif request.param == "tbb":
         b = TorBrowser(allowed_addons=["webcat@freedom.press"])
     elif request.param == "tbb_safer":

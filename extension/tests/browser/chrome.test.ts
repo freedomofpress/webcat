@@ -13,8 +13,10 @@ const mockSetIcon = vi.fn();
 const mockSetPopup = vi.fn();
 const mockShow = vi.fn();
 const mockUpdate = vi.fn();
+const mockGetPlatformInfo = vi.fn(async () => ({ os: "linux" }));
 vi.stubGlobal("browser", {
   runtime: {
+    getPlatformInfo: mockGetPlatformInfo,
     getURL: (path: string) =>
       new URL(
         path,
@@ -29,6 +31,14 @@ vi.stubGlobal("browser", {
   },
   tabs: {
     update: mockUpdate,
+    onRemoved: {
+      addListener: vi.fn(),
+    },
+  },
+  webNavigation: {
+    onCommitted: {
+      addListener: vi.fn(),
+    },
   },
 });
 
@@ -36,7 +46,7 @@ describe("BrowserChromeController", () => {
   const iconPaths = vi.fn();
   const pagePaths = vi.fn();
   let bcc: BrowserChromeController;
-  beforeEach(() => {
+  beforeEach(async () => {
     bcc = new BrowserChromeController({
       iconPaths,
       pagePaths,
@@ -109,14 +119,34 @@ describe("BrowserChromeController", () => {
 
   it("replaces a page correctly", async () => {
     pagePaths.mockImplementationOnce(({ name }) => `${name}-page.html`);
-    await expect(
-      bcc.loadPage(321, "settings", {
-        replace: true,
-      }),
-    ).resolves.toBeUndefined();
+    const loading = bcc.loadPage(321, "settings", { replace: true });
+    // The update must be issued within one microtask of the call, before the
+    // request's cancel can be processed.
+    await Promise.resolve();
     expect(mockUpdate).toHaveBeenCalledExactlyOnceWith(321, {
       url: "moz-extension://3a3a9fbd-c94e-42b7-b590-a5842e2c4ed8/settings-page.html",
       loadReplace: true,
+    });
+    await expect(loading).resolves.toBeUndefined();
+  });
+
+  it("omits loadReplace on Fenix", async () => {
+    mockGetPlatformInfo.mockResolvedValueOnce({ os: "android" });
+    const fenix = new BrowserChromeController({ iconPaths, pagePaths });
+    pagePaths.mockImplementationOnce(({ name }) => `${name}-page.html`);
+    await fenix.loadPage(321, "settings", { replace: true });
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith(321, {
+      url: "moz-extension://3a3a9fbd-c94e-42b7-b590-a5842e2c4ed8/settings-page.html",
+    });
+  });
+
+  it("can navigate even if the platform lookup fails", async () => {
+    mockGetPlatformInfo.mockRejectedValueOnce(new Error("Unavailable"));
+    const controller = new BrowserChromeController({ iconPaths, pagePaths });
+    pagePaths.mockReturnValueOnce("error.html");
+    await controller.loadPage(321, "error", { replace: true });
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith(321, {
+      url: "moz-extension://3a3a9fbd-c94e-42b7-b590-a5842e2c4ed8/error.html",
     });
   });
 

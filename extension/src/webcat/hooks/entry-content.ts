@@ -2,12 +2,12 @@
 // dynamically updated with data and injected into scripts
 // by response.ts
 
-import { eventHook, eventTargetHook } from "./events";
 import { oacHook } from "./oac";
 import { wasmHook } from "./wasm";
-import { serviceWorkerHook, sharedWorkerHook, workerHook } from "./workers";
 
 console.log("[WEBCAT] Installing content script hook");
+// Lets enrolled sites detect WEBCAT (#292).
+Object.defineProperty(window.wrappedJSObject, "hasWebcat", { value: true });
 const data = "__DATA_PLACEHOLDER__";
 
 // Find the first ancestor that is same-origin with the current window
@@ -35,9 +35,4 @@ if (ancestor !== window) {
   wasmHook(window, data);
 }
 
-sharedWorkerHook(window, data);
-serviceWorkerHook(window, data);
-workerHook(window, data);
-eventTargetHook(window, data);
-eventHook(window, data);
 oacHook(window, data);

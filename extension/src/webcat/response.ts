@@ -1,15 +1,17 @@
+import {
+  base64UrlToUint8Array,
+  sha256,
+  stringToUint8Array,
+  Uint8ArrayToBase64Url,
+  Uint8ArrayToString,
+} from "@freedomofpress/crypto-browser";
+
 import permissions from "../browser/permissions";
 import {
   BeforeRequestDetails,
   HeadersReceivedDetails,
 } from "../browser/requests";
 import { CacheKey } from "./cache";
-import {
-  base64UrlToUint8Array,
-  stringToUint8Array,
-  Uint8ArrayToBase64Url,
-  Uint8ArrayToString,
-} from "./encoding";
 import { HookBuilder } from "./hookbuilder";
 import { Enrollment, Manifest } from "./interfaces/bundle";
 import { Database } from "./interfaces/database";
@@ -20,15 +22,10 @@ import {
 } from "./interfaces/originstate";
 import { Stateful } from "./interfaces/requeststate";
 import { logger } from "./logger";
-import { PASS_THROUGH_TYPES } from "./resources";
+import { FRAME_TYPES, PASS_THROUGH_TYPES } from "./resources";
+import { isNewerSemver } from "./semver";
 import { WebcatUI } from "./ui";
-import {
-  arraysEqual,
-  clearBrowserCaches,
-  isNewerSemver,
-  isSameOriginURL,
-  SHA256,
-} from "./utils";
+import { clearBrowserCaches, isSameOriginURL } from "./utils";
 
 const WORKER_FETCH_DESTINATIONS = [
   "worker",
@@ -71,6 +68,8 @@ export class ResponseValidator {
   );
   readonly #db: Database;
   readonly #ui: WebcatUI;
+  /** origin cache key -> manifest version already refreshed once after a hash mismatch */
+  readonly #refreshed = new Map<string, string>();
   readonly #hooks: HookBuilder;
 
   constructor(db: Database, ui: WebcatUI, hooks: HookBuilder) {
@@ -146,6 +145,7 @@ export class ResponseValidator {
 
       // Step 3: Populate and validate the manifest
       await details.state.pendingOrigin.verifyManifest();
+      await details.state.pendingOrigin.verifyBaseline(details.state.fqdn);
       if (details.state.pendingOrigin.isFailed()) {
         return details.state.pendingOrigin.error;
       }
@@ -181,14 +181,11 @@ export class ResponseValidator {
         `Detected new version ${version}, current_version ${details.state.pendingOrigin.manifest.version}`,
         details,
       );
-      await this.#db.origins.delete(
-        CacheKey(details.state.fqdn, details.state.cachePartition),
+      await this.#refresh(
+        details,
+        details.state.pendingOrigin,
+        details.type === "main_frame",
       );
-      // Mark the origin state so any sibling request that shares it won't
-      // re-insert it via commitVerifiedOrigin later
-      details.state.pendingOrigin.stale = true;
-      await clearBrowserCaches([details.state.fqdn]);
-      browser.tabs.reload(details.tabId);
     }
 
     const pathname = new URL(details.url).pathname;
@@ -209,19 +206,6 @@ export class ResponseValidator {
       return new WebcatError(WebcatErrorCode.Headers.MISSING_CRITICAL, [
         "content-security-policy",
       ]);
-    }
-
-    // Step 5: If everything is fine, we can update the icon to the OK state
-    // It's important not do do it for sub_frames, otherwise validating a subresource
-    // would display as if the entire site was verified
-    if (details.type === "main_frame") {
-      this.#ui.showOKIcon(
-        details.tabId,
-        details.state,
-        details.state.pendingOrigin.delegation,
-      );
-    } else if (details.type === "sub_frame") {
-      this.#ui.showPartialIcon(details.tabId, details.state);
     }
   }
 
@@ -324,25 +308,68 @@ export class ResponseValidator {
   }
 
   /**
+   * Drops the cached origin state and browser caches and loads the tab again,
+   * so the next load fetches the bundle again.
+   */
+  async #refresh(
+    details: Stateful<HeadersReceivedDetails | BeforeRequestDetails>,
+    origin: OriginState,
+    uncommitted = false,
+  ) {
+    await this.#db.origins.delete(
+      CacheKey(details.state.fqdn, details.state.cachePartition),
+    );
+    // Mark the origin state so any sibling request that shares it won't
+    // re-insert it via commitVerifiedOrigin later
+    origin.stale = true;
+    await clearBrowserCaches([details.state.fqdn]);
+    // Before a main frame commits, reloading would reload the page the tab
+    // is leaving and drop this navigation; once its body streams, the page
+    // is the new one and a reload is right.
+    if (uncommitted) {
+      browser.tabs.update(details.tabId, { url: details.url });
+    } else {
+      browser.tabs.reload(details.tabId);
+    }
+  }
+
+  /**
    * Validates response content.
    *
    * @param details The request details object to validate.
    */
   async validateContent(details: Stateful<BeforeRequestDetails>) {
-    function deny(filter: browser.webRequest.StreamFilter) {
-      // DENIED
-      filter.write(new Uint8Array([68, 69, 78, 73, 69, 68]));
-    }
-
     const pathname = new URL(details.url).pathname;
     const originState = details.state.pendingOrigin;
     if (!originState) {
       throw new Error("missing pendingOrigin in request state");
     }
 
+    const topLevelDocumentId = FRAME_TYPES.includes(details.type)
+      ? this.#ui.navigation.getTopLevelDocumentIdForPendingRequest(details)
+      : undefined;
+
     let manifest!: Manifest;
     const filter = browser.webRequest.filterResponseData(details.requestId);
-    const source: Promise<ArrayBuffer>[] = [];
+    const DENIED = new Uint8Array([68, 69, 78, 73, 69, 68]);
+    // False when a navigation or reload already tore the request down
+    const finish = (data?: ArrayBuffer | Uint8Array) => {
+      try {
+        if (data) filter.write(data);
+        filter.close();
+        return true;
+      } catch {
+        logger.warn(
+          `Request ended during verification: ${details.url}`,
+          details,
+        );
+        return false;
+      }
+    };
+    // Content chunks, hashed and written once complete
+    const source: ArrayBuffer[] = [];
+    // WEBCAT's hooks for a worker script, written ahead of the content
+    let injected: ArrayBuffer | undefined;
     filter.onstart = () => {
       assertVerifiedManifest(originState);
       assertHeadersAvailable(details);
@@ -353,57 +380,58 @@ export class ResponseValidator {
         filter.disconnect();
       }
       // Inject hooks to worker scripts
-      if (details.type === "script" && details.requestHeaders) {
-        for (const header of details.requestHeaders) {
-          if (
-            header.name.toLowerCase() === "sec-fetch-dest" &&
-            header.value !== undefined
-          ) {
-            if (WORKER_FETCH_DESTINATIONS.includes(header.value)) {
-              const hooks = this.#hooks.getPageHooks(
-                manifest.wasm,
-                details.state.cachePartition.firstParty,
-                // Hooks are only injected to workers, and CSP restrictions only allow
-                // same-origin workers, so the request's web origin is the URL's origin;
-                // determine whether the URL is same-origin with the first party
-                details.state.cachePartition.firstParty ===
-                  new URL(details.url).origin,
-              );
-              source.push(hooks.then((h) => stringToUint8Array(h).buffer));
-            }
-            break;
-          }
-        }
+      const destination = fetchDestination(details);
+      if (
+        details.type === "script" &&
+        destination &&
+        WORKER_FETCH_DESTINATIONS.includes(destination)
+      ) {
+        injected = new TextEncoder().encode(
+          this.#hooks.getPageHooks(manifest.wasm),
+        ).buffer;
       }
     };
 
-    let writeQueue: Promise<void> = Promise.resolve();
+    // Bytes received before the marker, hooks of this and other extensions, pass through as they are
+    let prelude = new Uint8Array(0);
+    let scanned = 0;
     let markerSeen = false;
     filter.ondata = (event: { data: ArrayBuffer }) => {
-      // The data here is usually chunked; normally it would be streamed down as
-      // we get it but since we can hash the content only at the end, we have to
-      // wait until we have everything before deciding if the response content
-      // matches the manifest or not. So we are saving it and we will build a
-      // blob later. If the data is the marker, flush all buffered data;
-      // anything received up to that point is from this or other extensions, not
-      // the network.
-      if (arraysEqual(this.#marker, new Uint8Array(event.data))) {
-        source.forEach((hook) => {
-          writeQueue = writeQueue.then(async () => filter.write(await hook));
-        });
-        source.length = 0;
-        markerSeen = true;
-      } else {
-        source.push(Promise.resolve(event.data));
+      // Pass-through types carry no marker
+      if (markerSeen || PASS_THROUGH_TYPES.has(details.type)) {
+        source.push(event.data);
+        return;
       }
+      // An upstream extension may deliver the marker inside a larger chunk or split across chunks
+      prelude = concat(prelude, new Uint8Array(event.data));
+      const at = indexOf(prelude, this.#marker, scanned);
+      scanned = Math.max(0, prelude.length - this.#marker.length + 1);
+      if (at === -1) {
+        return;
+      }
+      const hooks = prelude.subarray(0, at);
+      const content = prelude.subarray(at + this.#marker.length);
+      if (injected) {
+        filter.write(injected);
+      }
+      if (hooks.length) {
+        filter.write(hooks);
+      }
+      if (content.length) {
+        source.push(content.slice().buffer);
+      }
+      markerSeen = true;
     };
 
-    filter.onstop = async () => {
-      if (!markerSeen && !PASS_THROUGH_TYPES.has(details.type)) {
-        // The request terminated early, before headers were received,
-        // possibly because the user navigated away. Close without
-        // writing anything; don't display an error.
-        filter.close();
+    const onstop = async () => {
+      // No onstart (a response aborted during a reload), or no marker: the
+      // request terminated early, possibly because the user navigated away.
+      // Close without writing anything; don't display an error.
+      if (
+        manifest === undefined ||
+        (!markerSeen && !PASS_THROUGH_TYPES.has(details.type))
+      ) {
+        finish();
         return;
       }
       try {
@@ -417,13 +445,23 @@ export class ResponseValidator {
         }
       } catch {
         logger.warn(`Request canceled, url: ${details.url}`, details);
-        filter.close();
+        finish();
         return;
       }
-      const blob = await new Blob(await Promise.all(source)).arrayBuffer();
+      const blob = await new Blob(source).arrayBuffer();
+      if (
+        blob.byteLength >= this.#marker.length &&
+        indexOf(new Uint8Array(blob, 0, this.#marker.length), this.#marker) ===
+          0
+      ) {
+        logger.warn(
+          `A second marker reached the content of ${details.url}`,
+          details,
+        );
+      }
 
       const content_hash = Uint8ArrayToBase64Url(
-        new Uint8Array(await SHA256(blob)),
+        await sha256(new Uint8Array(blob)),
       );
 
       // A main_frame navigation passes if the content is the file keyed at
@@ -435,8 +473,7 @@ export class ResponseValidator {
         details.type === "main_frame" ? (manifest.fallback_hashes ?? []) : [];
 
       if (!expected && fallback.length === 0) {
-        deny(filter);
-        filter.close();
+        if (!finish(DENIED)) return;
         this.#ui.showErrorPage(
           details,
           new WebcatError(WebcatErrorCode.File.MISSING, [pathname]),
@@ -449,8 +486,20 @@ export class ResponseValidator {
         expected === content_hash || fallback.includes(content_hash);
       // Sometimes answers gets cached and we get an empty result, we shouldn't mark those as a hash mismatch
       if (!matches && blob.byteLength !== 0) {
-        deny(filter);
-        filter.close();
+        if (!finish(DENIED)) return;
+        // A deploy changes files unexpectedly: refetch the bundle
+        // once per manifest version.
+        // TODO: worker requests have no tab to reload and go straight to
+        // the error page
+        const key = CacheKey(details.state.fqdn, details.state.cachePartition);
+        if (
+          details.tabId !== -1 &&
+          this.#refreshed.get(key) !== manifest.version
+        ) {
+          this.#refreshed.set(key, manifest.version);
+          await this.#refresh(details, originState);
+          return;
+        }
         this.#ui.showErrorPage(
           details,
           new WebcatError(WebcatErrorCode.File.MISMATCH, [
@@ -466,22 +515,40 @@ export class ResponseValidator {
       // If everything is OK then we can just write the raw blob back
       logger.info(`${pathname} verified.`, details);
 
-      await writeQueue;
-      filter.write(blob);
       // close() ensures that nothing can be added afterwards; disconnect() just stops the filter and not the response
       // see https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/StreamFilter
-      filter.close();
-      if (details.type === "main_frame") {
+      if (!finish(blob)) return;
+      const targetDocumentId = await topLevelDocumentId;
+      if (details.type === "main_frame" && targetDocumentId) {
         this.#ui.showOKIcon(
           details.tabId,
           details.state,
           originState.delegation,
+          {
+            documentId: targetDocumentId,
+          },
         );
-      } else if (details.type === "sub_frame") {
-        this.#ui.showPartialIcon(details.tabId, details.state);
+      } else if (details.type === "sub_frame" && targetDocumentId) {
+        this.#ui.showPartialIcon(details.tabId, details.state, {
+          documentId: targetDocumentId,
+        });
       }
       // Redirect the main frame to an error page
     };
+    filter.onstop = () =>
+      onstop().catch((error) => {
+        logger.error(
+          `Unexpected error verifying ${details.url}`,
+          details,
+          error,
+        );
+        if (!finish(DENIED)) return;
+        this.#ui.showErrorPage(
+          details,
+          new WebcatError(WebcatErrorCode.Internal.UNEXPECTED, [String(error)]),
+          true,
+        );
+      });
   }
 
   /**
@@ -493,22 +560,47 @@ export class ResponseValidator {
    * @param details
    * @returns
    */
-  markContent(details: HeadersReceivedDetails) {
-    if (PASS_THROUGH_TYPES.has(details.type)) return;
-    // Install a marking filter at the last possible moment: after
-    // all extensions, including WEBCAT and NoScript, have injected their
-    // hooks, but before receiving any code from the network
+  markContent(details: Stateful<HeadersReceivedDetails>) {
+    if (PASS_THROUGH_TYPES.has(details.type) || details.state.marked) return;
+    // A repeated header event on the same channel, as a service worker update check gets, reuses the first filter
+    details.state.marked = true;
+    // Installed last, so it sits nearest the network and writes before every extension's hooks
     const endMarkerInjector = browser.webRequest.filterResponseData(
       details.requestId,
     );
     endMarkerInjector.onstart = () => {
-      // Inject the end marker, signaling the end of extension hooks and
-      // the start of code that should be validated
+      // Stays connected, a disconnected filter gets no onerror on redirect
       endMarkerInjector.write(this.#marker);
-      // We'd disconnect here, but that would corrupt the response;
-      // see https://bugzilla.mozilla.org/show_bug.cgi?id=2065230
     };
     endMarkerInjector.ondata = (event) => endMarkerInjector.write(event.data);
     endMarkerInjector.onstop = () => endMarkerInjector.close();
+    // A redirect ends this filter and the next hop marks again
+    endMarkerInjector.onerror = () => (details.state.marked = false);
   }
+}
+
+/** The Sec-Fetch-Dest request header, when known */
+export function fetchDestination(details: {
+  requestHeaders?: browser.webRequest.HttpHeaders;
+}) {
+  return details.requestHeaders?.find(
+    (header) => header.name.toLowerCase() === "sec-fetch-dest",
+  )?.value;
+}
+
+function concat(a: Uint8Array, b: Uint8Array) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+/** The offset of the first occurrence of needle in haystack at or after from, or -1 */
+function indexOf(haystack: Uint8Array, needle: Uint8Array, from = 0) {
+  for (let i = from; i + needle.length <= haystack.length; i++) {
+    let j = 0;
+    while (j < needle.length && haystack[i + j] === needle[j]) j++;
+    if (j === needle.length) return i;
+  }
+  return -1;
 }

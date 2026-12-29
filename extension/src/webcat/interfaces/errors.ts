@@ -107,6 +107,12 @@ export enum WebcatErrorEnrollment {
    * The enrollment claims array is empty. Sigstore-specific.
    */
   CLAIMS_EMPTY = "ERR_WEBCAT_ENROLLMENT_CLAIMS_EMPTY",
+  /** `enrollment_schema` is present but not a positive integer. */
+  SCHEMA_INVALID = "ERR_WEBCAT_ENROLLMENT_SCHEMA_INVALID",
+  /** `enrollment_schema` is newer than this extension supports; an update may be available. */
+  SCHEMA_UNSUPPORTED = "ERR_WEBCAT_ENROLLMENT_SCHEMA_UNSUPPORTED",
+  /** `enrollment_schema` is older than the configured minimum; the site must enroll again under a newer schema. */
+  SCHEMA_DEPRECATED = "ERR_WEBCAT_ENROLLMENT_SCHEMA_DEPRECATED",
   // #endregion
 }
 
@@ -114,6 +120,8 @@ export enum WebcatErrorEnrollment {
  * Error codes related to manifest validation.
  */
 export enum WebcatErrorManifest {
+  /** The manifest has no version. */
+  VERSION_MISSING = "ERR_WEBCAT_MANIFEST_VERSION_MISSING",
   /**
    * The manifest could not be verified against the signatures.
    */
@@ -135,6 +143,10 @@ export enum WebcatErrorManifest {
    * The manifest has expired.
    */
   EXPIRED = "ERR_WEBCAT_MANIFEST_EXPIRED",
+  /**
+   * The manifest was signed in the future: the client clock is behind.
+   */
+  NOT_YET_VALID = "ERR_WEBCAT_MANIFEST_NOT_YET_VALID",
   /**
    * No file list is present on the manifest, or the file list is empty.
    */
@@ -168,6 +180,14 @@ export enum WebcatErrorManifest {
    * No wasm property is present on the manifest.
    */
   WASM_MISSING = "ERR_WEBCAT_MANIFEST_WASM_MISSING",
+  /** `manifest_schema` is present but not a positive integer. */
+  SCHEMA_INVALID = "ERR_WEBCAT_MANIFEST_SCHEMA_INVALID",
+  /** `manifest_schema` is newer than this extension supports; an update may be available. */
+  SCHEMA_UNSUPPORTED = "ERR_WEBCAT_MANIFEST_SCHEMA_UNSUPPORTED",
+  /** `manifest_schema` is older than the configured minimum; the site must publish a manifest under a newer schema. */
+  SCHEMA_DEPRECATED = "ERR_WEBCAT_MANIFEST_SCHEMA_DEPRECATED",
+  /** `source` or `artifact` is present but not a string. */
+  PROVENANCE_MALFORMED = "ERR_WEBCAT_MANIFEST_PROVENANCE_MALFORMED",
 }
 
 /**
@@ -239,12 +259,36 @@ export enum WebcatErrorFile {
   MISMATCH = "ERR_WEBCAT_FILE_MISMATCH",
 }
 
+/**
+ * Error codes from checking a manifest against the versions this profile
+ * already verified for the same FQDN.
+ */
+export enum WebcatErrorBaseline {
+  /** The manifest version is lower than one already verified. */
+  DOWNGRADE = "ERR_WEBCAT_BASELINE_DOWNGRADE",
+  /** A different manifest was already verified under the same version. */
+  FORK = "ERR_WEBCAT_BASELINE_FORK",
+}
+
 export enum WebcatErrorFrameIsolation {
   /**
    * The frame is not a member of an origin-keyed agent cluster.
    * See https://developer.mozilla.org/en-US/docs/Web/API/Window/originAgentCluster
    */
   OAC_UNAVAILABLE = "ERR_WEBCAT_FRAME_ISOLATION_OAC_UNAVAILABLE",
+  /**
+   * The browser has no originAgentCluster getter at all: too old, or the
+   * feature is disabled.
+   */
+  OAC_UNSUPPORTED = "ERR_WEBCAT_FRAME_ISOLATION_OAC_UNSUPPORTED",
+}
+
+export enum WebcatErrorInternal {
+  /**
+   * WEBCAT threw while handling the request. A throw cancels the request
+   * either way; this code tells the user why.
+   */
+  UNEXPECTED = "ERR_WEBCAT_INTERNAL_UNEXPECTED",
 }
 
 /**
@@ -267,8 +311,12 @@ export const WebcatErrorCode = {
   URL: { ...WebcatErrorURL },
   /** {@inheritDoc WebcatErrorFile} */
   File: { ...WebcatErrorFile },
+  /** {@inheritDoc WebcatErrorBaseline} */
+  Baseline: { ...WebcatErrorBaseline },
   /** {@inheritDoc WebcatErrorFrameIsolation} */
   FrameIsolation: { ...WebcatErrorFrameIsolation },
+  /** {@inheritDoc WebcatErrorInternal} */
+  Internal: { ...WebcatErrorInternal },
 } as const;
 
 /**
@@ -283,7 +331,9 @@ export type WebcatErrorCodeAny =
   | WebcatErrorHeaders
   | WebcatErrorURL
   | WebcatErrorFile
-  | WebcatErrorFrameIsolation;
+  | WebcatErrorBaseline
+  | WebcatErrorFrameIsolation
+  | WebcatErrorInternal;
 
 /**
  * Error class for user-facing errors.

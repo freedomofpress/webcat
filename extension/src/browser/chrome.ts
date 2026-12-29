@@ -1,3 +1,4 @@
+import { NavigationHandler } from "./navigation";
 import permissions from "./permissions";
 
 /** Properties passed to {@link PathTemplate} functions. */
@@ -29,6 +30,17 @@ export type IconOptions = {
 };
 
 /** @internal @inline */
+export interface TargetOptions {
+  /** The target document ID. */
+  documentId?: string;
+  /**
+   * A webRequest details object corresponding to the target. May only be set
+   * when the caller is a blocking webRequest handler.
+   */
+  targetDetails?: browser.webRequest._OnBeforeRequestDetails;
+}
+
+/** @internal @inline */
 export type BrowserChromeControllerConfig = {
   /**
    * Template for icon paths. The extension supports both a light and a dark
@@ -48,9 +60,20 @@ export class BrowserChromeController {
   readonly #iconPaths: PathTemplate;
   readonly #pagePaths: PathTemplate;
 
+  // Fenix rejects loadReplace even when false.
+  #supportsLoadReplace = browser.runtime.getPlatformInfo().then(
+    ({ os }) => os !== "android",
+    () => false,
+  );
+
+  navigation = new NavigationHandler();
+
   constructor(config: BrowserChromeControllerConfig) {
     this.#iconPaths = config.iconPaths;
     this.#pagePaths = config.pagePaths;
+    this.navigation.addEventListener("navigate", (event) => {
+      this.resetIcon(event.tabId);
+    });
   }
 
   /**
@@ -83,9 +106,23 @@ export class BrowserChromeController {
    * @param tabId The ID of the tab to display the icon in.
    * @param options
    */
-  async showIcon(tabId: number, options?: IconOptions) {
+  async showIcon(tabId: number, options?: IconOptions & TargetOptions) {
     if (tabId < 0) {
       return;
+    }
+    if (options?.targetDetails && !options?.documentId) {
+      const documentId =
+        await this.navigation.getTopLevelDocumentIdForPendingRequest(
+          options.targetDetails,
+        );
+      if (!documentId) {
+        return;
+      }
+      options = Object.assign({ documentId }, options);
+    }
+    if (options?.documentId) {
+      const documentId = this.navigation.getTopLevelDocumentIdForTab(tabId);
+      if (options.documentId !== documentId) return;
     }
     if (options?.title) {
       browser.pageAction.setTitle({ tabId, title: options.title });
@@ -132,9 +169,17 @@ export class BrowserChromeController {
     if (tabId < 0) {
       return;
     }
-    await browser.tabs.update(tabId, {
-      url: this.getPageURL(name, options),
-      loadReplace: options?.replace ?? false,
-    });
+    const url = this.getPageURL(name, options);
+    // Only await settled promises before the update. A real wait lets the
+    // request's cancel land first, and Gecko then keys this origin's agent
+    // cluster off the cancelled response, which has no Origin-Agent-Cluster.
+    // TODO: revisit after the Firefox bug is fixed.
+    const supportsLoadReplace = await this.#supportsLoadReplace;
+    await browser.tabs.update(
+      tabId,
+      supportsLoadReplace
+        ? { url, loadReplace: options?.replace ?? false }
+        : { url },
+    );
   }
 }

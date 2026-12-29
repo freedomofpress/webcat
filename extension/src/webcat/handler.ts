@@ -3,30 +3,37 @@ import permissions from "../browser/permissions";
 import {
   BeforeRequestDetails,
   HeadersReceivedDetails,
+  RequestDetails,
   RequestEvent,
   RequestHandler,
 } from "../browser/requests";
 import { ContentScript } from "../browser/scripting";
 import { Mutex } from "../browser/sync";
-import { CacheKey, isInPartition } from "./cache";
+import { CacheKey, isInPartition, parseCacheKey } from "./cache";
+import {
+  getAllFrames,
+  isThirdPartyWorkerScript,
+  resolveFirstParty,
+} from "./firstparty";
 import { HookBuilder, HookBuilderConfig } from "./hookbuilder";
 import { Database } from "./interfaces/database";
-import { WebcatError } from "./interfaces/errors";
+import { WebcatError, WebcatErrorCode } from "./interfaces/errors";
 import { CachePartition, OriginState } from "./interfaces/originstate";
 import { Stateful } from "./interfaces/requeststate";
 import { logger } from "./logger";
 import { BundleFetcherConfig } from "./originstate";
 import { validateOrigin } from "./request";
 import { FRAME_TYPES } from "./resources";
-import { ResponseValidator } from "./response";
+import { fetchDestination, ResponseValidator } from "./response";
+import { isNewerSemver } from "./semver";
 import { WebcatUI } from "./ui";
 import {
   clearBrowserCaches,
   getFQDN,
   isExtensionRequest,
-  isNewerSemver,
   isSameOriginURL,
 } from "./utils";
+import { WorkerRegistry } from "./workers";
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export interface WebcatRequestHandler extends RequestHandler {
@@ -39,6 +46,8 @@ export interface WebcatRequestHandler extends RequestHandler {
 
 @permissions.require("scripting")
 @permissions.require("webNavigation")
+@permissions.require("history")
+@permissions.require("publicSuffix")
 @permissions.require("<all_urls>")
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export class WebcatRequestHandler extends RequestHandler {
@@ -48,6 +57,7 @@ export class WebcatRequestHandler extends RequestHandler {
   readonly #hooks: HookBuilder;
   readonly #contentScript: ContentScript;
   readonly #responseValidator: ResponseValidator;
+  readonly #workers: WorkerRegistry;
   readonly #mutex = new Mutex();
   readonly #requestLock = this.#mutex.createLock();
 
@@ -62,16 +72,64 @@ export class WebcatRequestHandler extends RequestHandler {
     this.#db = db;
     this.#ui = ui;
     this.#config = config;
-    this.#hooks = new HookBuilder(db.namespace("hooks"), ui, config);
+    this.#hooks = new HookBuilder(ui, config);
     this.#contentScript = new ContentScript(this.#hooks.getStaticHookPath());
     this.#responseValidator = new ResponseValidator(
       this.#db,
       this.#ui,
       this.#hooks,
     );
-    this.addEventListener("beforerequest", this.#onRequest);
-    this.addEventListener("headersreceived", this.#onHeaders);
-    browser.windows.onRemoved.addListener(this.#onWindowClosed.bind(this));
+    this.#workers = new WorkerRegistry(db.namespace("workers"));
+    this.addEventListener("beforerequest", this.#guarded(this.#onRequest));
+    this.addEventListener("headersreceived", this.#guarded(this.#onHeaders));
+    // Firefox for Android has no history API: there, nothing browsing-derived
+    // is persisted (see OriginState.verifyBaseline), so there is nothing to purge.
+    if (browser.history) {
+      browser.history.onVisitRemoved.addListener(
+        this.#onVisitRemoved.bind(this),
+      );
+      // History may have been cleared while the extension was not running.
+      void this.#onVisitRemoved({ allHistory: false, urls: [] });
+    }
+    this.#ui.navigation.addEventListener("navigate", async (event) => {
+      void this.#workers.navigated(event.tabId);
+      if (event.qualifiers.includes("forward_back")) {
+        // This navigation might be loaded entirely from bfcache, not
+        // triggering any request events. Check enrollment and mark as
+        // verified.
+        const tab = await browser.tabs.get(event.tabId).catch(() => {});
+        const fqdn = getFQDN(event.url);
+        if (!tab || !fqdn) return;
+        const cachePartition = {
+          firstParty: new URL(event.url).origin,
+          cookieStoreId: tab.cookieStoreId ?? "firefox-default",
+        };
+        const enrollment_hash = await this.#db.getFQDNEnrollment(
+          fqdn,
+          cachePartition,
+        );
+        if (enrollment_hash.length > 0) {
+          const cacheKey = CacheKey(fqdn, cachePartition);
+          const origin = await this.#db.origins.get(cacheKey);
+          this.#ui.showOKIcon(
+            event.tabId,
+            { fqdn, isFrame: false, cachePartition },
+            origin?.delegation,
+            { documentId: event.documentId },
+          );
+        }
+      }
+    });
+    browser.tabs.onRemoved.addListener(
+      (tabId) => void this.#workers.forget(tabId),
+    );
+    // Firefox for Android has no windows API either, so there the private
+    // session is over once its last tab closes
+    if (browser.windows) {
+      browser.windows.onRemoved.addListener(this.#onWindowClosed.bind(this));
+    } else {
+      browser.tabs.onRemoved.addListener(this.#onTabClosed.bind(this));
+    }
 
     // Block requests until first bind
     this.#mutex.acquire(this.#bindLock);
@@ -136,12 +194,43 @@ export class WebcatRequestHandler extends RequestHandler {
       state: {
         fqdn: getFQDN(details.url),
         cachePartition: {
-          firstParty: await this.#getFirstParty(details),
-          incognito: !!details.incognito,
+          firstParty: await resolveFirstParty(
+            details,
+            getAllFrames,
+            this.#db,
+            this.#workers,
+          ),
+          cookieStoreId: details.cookieStoreId ?? "firefox-default",
         },
         isFrame: FRAME_TYPES.includes(details.type),
       },
     });
+  }
+
+  #guarded<T extends RequestDetails>(
+    listener: (event: RequestEvent<T>) => Promise<void>,
+  ) {
+    return async (event: RequestEvent<T>) => {
+      try {
+        await listener.call(this, event);
+      } catch (error) {
+        const details = event.details as Stateful<RequestDetails>;
+        const attributed = "state" in details ? details : undefined;
+        logger.error(
+          `Unexpected error handling ${details.url}`,
+          attributed,
+          error,
+        );
+        if (attributed?.state.isFrame) {
+          this.#ui.showErrorPage(
+            attributed,
+            new WebcatError(WebcatErrorCode.Internal.UNEXPECTED, [
+              String(error),
+            ]),
+          );
+        }
+      }
+    };
   }
 
   async #onRequest(event: RequestEvent<BeforeRequestDetails>) {
@@ -150,7 +239,28 @@ export class WebcatRequestHandler extends RequestHandler {
       blockingResponse.cancel = false;
       return;
     }
-    const details = await this.#initializeState(event.details);
+    if (isThirdPartyWorkerScript(event.details)) {
+      // No tab and missing first party: nothing to partition under
+      logger.info(`Cancelling third-party worker script ${event.details.url}`);
+      blockingResponse.cancel = true;
+      return;
+    }
+    let details: Stateful<BeforeRequestDetails>;
+    try {
+      details = await this.#initializeState(event.details);
+    } catch (error) {
+      // Everything is missing
+      logger.warn(
+        `Unattributable request ${event.details.url}`,
+        undefined,
+        error,
+      );
+      return;
+    }
+    logger.debug(
+      `Attributed ${details.url} to ${details.state.cachePartition.firstParty}`,
+      details,
+    );
 
     // Block until the handler has been fully bound
     using _ = await this.#mutex.acquire(this.#requestLock);
@@ -248,6 +358,15 @@ export class WebcatRequestHandler extends RequestHandler {
       throw new Error("missing pendingOrigin in request state");
     }
 
+    if (details.tabId !== -1 && fetchDestination(details) === "worker") {
+      // Before the body reaches the worker, so its loads find the record
+      await this.#workers.record(
+        details.tabId,
+        details.url,
+        details.state.cachePartition.firstParty,
+      );
+    }
+
     const result = await this.#responseValidator.validateHeaders(details);
     if (result instanceof WebcatError) {
       logger.error(
@@ -271,7 +390,7 @@ export class WebcatRequestHandler extends RequestHandler {
       blockingResponse.setHeader("Origin-Agent-Cluster", "?1");
     }
 
-    this.#responseValidator.markContent(event.details);
+    this.#responseValidator.markContent(details);
 
     // Here we must have already validated the enrollment and the manifest
     // and thus should have all the information, but we haven't started
@@ -305,12 +424,7 @@ export class WebcatRequestHandler extends RequestHandler {
 
         browser.webNavigation.onDOMContentLoaded.removeListener(listener);
 
-        const [func, args] = await this.#hooks.getContentScriptHooks(
-          wasm,
-          details.state.cachePartition.firstParty,
-          details.state.cachePartition.firstParty ===
-            new URL(details.url).origin,
-        );
+        const [func, args] = this.#hooks.getContentScriptHooks(wasm);
         await browser.scripting.executeScript({
           target: {
             tabId: details.tabId,
@@ -356,82 +470,130 @@ export class WebcatRequestHandler extends RequestHandler {
     await this.#db.origins.set(CacheKey(fqdn, cachePartition), newState);
   }
 
-  /**
-   * Determines the first-party origin (FPO) for a given request
-   */
-  async #getFirstParty(details: BeforeRequestDetails): Promise<string> {
-    if (
-      details.tabId === -1 ||
-      details.frameId === -1 ||
-      details.frameId === 0
-    ) {
-      // This might be a SharedWorker or a ServiceWorker,
-      // or a Worker request affected by https://bugzilla.mozilla.org/show_bug.cgi?id=2048884
-      for (const url of [details.url, details.documentUrl, details.originUrl]) {
-        if (url === undefined) continue;
-        try {
-          // Try to decrypt the URL fragment; if successful, the result is the FPO
-          return await this.#hooks.decryptFragment(url);
-        } catch {
-          // The fragment was not a valid encrypted FPO; ignore
+  // Forgets cached state and baselines the user's history no longer covers.
+  async #onVisitRemoved({
+    allHistory,
+    urls,
+  }: browser.history._OnVisitRemovedRemoved) {
+    if (allHistory) {
+      await this.#db.origins.clear();
+      await this.#db.nonOrigins.clear();
+      await this.#db.baselines.clear();
+      await this.#db.baselines.clear("", "session");
+      return;
+    }
+    try {
+      // Firefox forgets a site by its registrable domain, with IPs and
+      // unknown suffixes taken as they come.
+      const site = (host: string) =>
+        browser.publicSuffix.getDomain(host, {
+          allowIPAddress: true,
+          allowUnknownSuffix: true,
+          allowPlainSuffix: true,
+        }) ?? host;
+      // file: and about: pages have no host, which getDomain rejects.
+      const removed = urls
+        .map((url) => new URL(url).hostname)
+        .filter(Boolean)
+        .map(site);
+      // history.search matches text anywhere in URLs and titles, so filter by site.
+      const inHistory = new Map<string, Promise<boolean>>();
+      const stillVisited = (s: string) => {
+        let known = inHistory.get(s);
+        if (!known) {
+          known = browser.history
+            .search({ text: s, startTime: 0, maxResults: 1000 })
+            .then((items) =>
+              items.some((i) => i.url && site(new URL(i.url).hostname) === s),
+            );
+          inHistory.set(s, known);
+        }
+        return known;
+      };
+      // The first party is a page the user navigated to. If history has no
+      // page of its site left, we delete the entry. The enrolled origin may
+      // have been loaded only as an iframe, which never enters history. So we
+      // check it only when the event removed its site.
+      const forgotten = async (key: CacheKey<CachePartition>) => {
+        // The first party of an opaque origin is a request id, not a URL.
+        const [fqdn, { firstParty }] = parseCacheKey(key);
+        const top = URL.parse(firstParty)?.hostname;
+        return (
+          (removed.includes(site(fqdn)) && !(await stillVisited(site(fqdn)))) ||
+          (top !== undefined && !(await stillVisited(site(top))))
+        );
+      };
+      for (const key of await this.#db.origins.keys()) {
+        if (await forgotten(key)) await this.#db.origins.delete(key);
+      }
+      for (const key of await this.#db.nonOrigins.values()) {
+        if (await forgotten(key)) await this.#db.nonOrigins.delete(key);
+      }
+      // Private windows keep their baselines in the session area.
+      for (const area of ["local", "session"] as const) {
+        for (const key of await this.#db.baselines.getKeys("", area)) {
+          if (await forgotten(key as CacheKey<CachePartition>)) {
+            await this.#db.baselines.remove(key, area);
+          }
         }
       }
-      // No FPO found in URL hash; fall through
-    }
-    if (details.frameAncestors?.length) {
-      // This is a request with frameAncestors; FPO is the origin of the topmost (last) ancestor
-      return new URL(
-        details.frameAncestors[details.frameAncestors.length - 1].url,
-      ).origin;
-    }
-    if (details.frameId !== 0 && details.frameId !== -1) {
-      // Subresource of a Worker in a frame; no frameAncestors available; check the tab
-      const frames = await browser.webNavigation.getAllFrames({
-        tabId: details.tabId,
-      });
-      if (frames.find((frame) => frame.frameId === details.frameId)) {
-        // Frame still exists; FPO is the origin of the frame with frameId === 0
-        return new URL(frames.find((frame) => frame.frameId === 0)?.url || "")
-          .origin;
-      }
-      logger.addLog(
-        "warn",
-        `Cannot determine first-party origin for '${details.url}'; using unique cache partition`,
-        details.tabId,
-        getFQDN(details.url),
+    } catch (error) {
+      // Forgetting too much beats keeping what the user deleted.
+      logger.warn(
+        "History purge failed, clearing everything",
+        undefined,
+        error,
       );
-      return details.requestId;
+      await this.#onVisitRemoved({ allHistory: true, urls: [] });
     }
-    if (details.documentUrl) {
-      // Loading into the top-level document; FPO is the origin of documentUrl
-      return new URL(details.documentUrl).origin;
-    }
-    if (details.type === "main_frame") {
-      // Top-level navigation; FPO is the origin of the request URL
-      return new URL(details.url).origin;
-    }
-    logger.addLog(
-      "error",
-      `No first-party origin found for '${details.url}'`,
-      details.tabId,
-      getFQDN(details.url),
-    );
-    return details.requestId;
   }
 
   async #onWindowClosed() {
-    // Handle incognito sessions ending
     const windows = await browser.windows.getAll();
-    if (windows.filter((win) => win.incognito).length === 0) {
-      for (const key of await this.#db.origins.keys()) {
-        if (isInPartition(key, { incognito: true })) {
-          this.#db.origins.delete(key);
-        }
+    if (!windows.some((win) => win.incognito)) await this.#forgetPrivate();
+  }
+
+  // Tabs already reported removed can still show up in tabs.query for a
+  // moment, so they are remembered until they drop out of the listing
+  #removedTabs = new Set<number>();
+
+  async #onTabClosed(tabId: number) {
+    this.#removedTabs.add(tabId);
+    const tabs = await browser.tabs.query({});
+    const listed = new Set(tabs.map((tab) => tab.id));
+    for (const id of this.#removedTabs) {
+      if (!listed.has(id)) this.#removedTabs.delete(id);
+    }
+    if (
+      tabs.some(
+        (tab) => tab.incognito && !this.#removedTabs.has(tab.id as number),
+      )
+    ) {
+      return;
+    }
+    await this.#forgetPrivate();
+  }
+
+  async #forgetPrivate() {
+    for (const key of await this.#db.origins.keys()) {
+      if (isInPartition(key, { cookieStoreId: "firefox-private" })) {
+        await this.#db.origins.delete(key);
       }
-      for (const value of await this.#db.nonOrigins.values()) {
-        if (isInPartition(value, { incognito: true })) {
-          this.#db.nonOrigins.delete(value);
-        }
+    }
+    for (const value of await this.#db.nonOrigins.values()) {
+      if (isInPartition(value, { cookieStoreId: "firefox-private" })) {
+        await this.#db.nonOrigins.delete(value);
+      }
+    }
+    // Only the private baselines: on Android every baseline is in the
+    // session area
+    for (const key of await this.#db.baselines.getKeys("", "session")) {
+      if (
+        isInPartition(key as CacheKey<CachePartition>, {
+          cookieStoreId: "firefox-private",
+        })
+      ) {
+        await this.#db.baselines.remove(key, "session");
       }
     }
   }

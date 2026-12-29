@@ -1,5 +1,14 @@
-import { canonicalize } from "./canonicalize";
-import { stringToUint8Array } from "./encoding";
+import {
+  base64ToUint8Array,
+  canonicalizeJCS,
+  sha256,
+  stringToUint8Array,
+  uint8ArrayEqual,
+  Uint8ArrayToBase64,
+} from "@freedomofpress/crypto-browser";
+
+import { CacheKey } from "./cache";
+import { hasSchema } from "./canonicalize";
 import {
   Bundle,
   Enrollment,
@@ -18,9 +27,12 @@ import {
   OriginStateVerifiedEnrollment,
   OriginStateVerifiedManifest,
 } from "./interfaces/originstate";
-import { arraysEqual } from "./utils";
-import { SHA256 } from "./utils";
-import { validateCSP, validateSigstoreEnrollment } from "./validators";
+import { isNewerSemver } from "./semver";
+import {
+  signedBytes,
+  validateCSP,
+  validateSigstoreEnrollment,
+} from "./validators";
 import {
   validateManifest,
   validateSigsumEnrollment,
@@ -39,14 +51,20 @@ export type BundleFetcherConfig = {
   bundlePath: string;
   /** The path to `bundle-prev.json`. */
   bundlePrevPath: string;
+  /** Oldest `enrollment_schema` accepted; 0 also accepts enrollments without the field. */
+  minEnrollmentSchema: number;
+  /** Oldest `manifest_schema` accepted; 0 also accepts manifests without the field. */
+  minManifestSchema: number;
 };
 
 /** @internal */
 export class BundleFetcher {
   readonly current: BundleFetch;
   readonly previous: BundleFetch;
+  readonly config: BundleFetcherConfig;
 
   constructor(base: string, config: BundleFetcherConfig) {
+    this.config = config;
     this.current = {
       promise: fetch(`${base}${config.bundlePath}`, {
         cache: "no-store",
@@ -122,6 +140,8 @@ export class OriginState implements IOriginState {
   manifest?: Manifest;
   signatures?: SigsumSignatures | SigstoreSignatures;
   provenance?: Record<string, string>;
+  /** Base64 SHA-256 of the signed manifest bytes. */
+  manifestHash?: string;
   delegation?: string;
   error?: WebcatError;
   validUntil?: number;
@@ -171,7 +191,10 @@ export class OriginState implements IOriginState {
 
   isEnrollmentVerified(): this is OriginStateVerifiedEnrollment {
     return (
-      this.status === "verified_enrollment" && this.enrollment !== undefined
+      this.status === "verified_enrollment" &&
+      this.enrollment !== undefined &&
+      this.manifest === undefined &&
+      this.error === undefined
     );
   }
 
@@ -202,17 +225,20 @@ export class OriginState implements IOriginState {
       this.#cachePartition,
     );
     return (
-      delegation_hash && arraysEqual(delegation_hash, this.enrollment_hash)
+      delegation_hash && uint8ArrayEqual(delegation_hash, this.enrollment_hash)
     );
   }
 
-  // Hashes an enrollment; null if it can't be canonicalized.
-  async #enrollmentHash(enrollment: Enrollment): Promise<Uint8Array | null> {
-    const canonicalized = canonicalize(enrollment);
-    if (canonicalized === null) {
-      return null;
+  // Enrollments hash under RFC 8785 (spec server.md §1.0).
+  async #enrollmentMatches(enrollment: Enrollment): Promise<boolean> {
+    let canonical: string;
+    try {
+      canonical = canonicalizeJCS(enrollment);
+    } catch {
+      return false;
     }
-    return new Uint8Array(await SHA256(stringToUint8Array(canonicalized)));
+    const hash = await sha256(stringToUint8Array(canonical));
+    return uint8ArrayEqual(this.enrollment_hash, hash);
   }
 
   // This functiont ries to verify the enrollment information against the value in the local list
@@ -236,13 +262,8 @@ export class OriginState implements IOriginState {
       enrollment = this.fetcher.current.value.enrollment;
     }
 
-    // An enrollment that does not canonicalize counts as a non-match.
-    const canonicalized_hash = await this.#enrollmentHash(enrollment);
-
     // If it doesn't match, stop early
-    const match =
-      canonicalized_hash !== null &&
-      arraysEqual(this.enrollment_hash, canonicalized_hash);
+    const match = await this.#enrollmentMatches(enrollment);
     // In this case, we already tried both bundles and we should bail
     // Or we got direct enrollment passed, and we shpuldn't fallback automatically
     if (match) {
@@ -255,13 +276,8 @@ export class OriginState implements IOriginState {
       }
       enrollment = this.fetcher.previous.value.enrollment;
 
-      const canonicalized_hash_prev = await this.#enrollmentHash(enrollment);
-
       // If this also fails it's fatal
-      if (
-        canonicalized_hash_prev === null ||
-        !arraysEqual(this.enrollment_hash, canonicalized_hash_prev)
-      ) {
+      if (!(await this.#enrollmentMatches(enrollment))) {
         return this.#fail(new WebcatError(WebcatErrorCode.Enrollment.MISMATCH));
       }
       this.#bundle = this.fetcher.previous.value;
@@ -270,9 +286,15 @@ export class OriginState implements IOriginState {
     let err: WebcatError | null = null;
 
     if (enrollment.type === EnrollmentTypes.Sigsum) {
-      err = validateSigsumEnrollment(enrollment);
+      err = validateSigsumEnrollment(
+        enrollment,
+        this.fetcher.config.minEnrollmentSchema,
+      );
     } else if (enrollment.type === EnrollmentTypes.Sigstore) {
-      err = validateSigstoreEnrollment(enrollment);
+      err = validateSigstoreEnrollment(
+        enrollment,
+        this.fetcher.config.minEnrollmentSchema,
+      );
     } else {
       err = new WebcatError(WebcatErrorCode.Enrollment.TYPE_INVALID);
     }
@@ -287,9 +309,6 @@ export class OriginState implements IOriginState {
     //}
 
     // we probably don't care about validating it in the client as it is useful for monitoring
-    //if (typeof enrollment.cas_url !== "string") {
-    //  return fail("cas_url must be a string");
-    //}
 
     // TODO: we currently use the orginal raw enrollment data structure
     // However we should import signing keys once as cryptokeys and
@@ -352,26 +371,38 @@ export class OriginState implements IOriginState {
     if (verify_result instanceof WebcatError) {
       return this.#fail(verify_result);
     }
-
-    // TODO: drop a few months after release, with the two deprecated Manifest
-    // fields. Legacy default_index/default_fallback manifests, rewritten to
-    // directory keys and fallback_hashes (#263)
-    if (manifest.default_index) {
-      const suffix = "/" + manifest.default_index;
-      for (const path of Object.keys(manifest.files)) {
-        if (path.endsWith(suffix)) {
-          manifest.files[path.slice(0, 1 - suffix.length)] ??=
-            manifest.files[path];
-        }
-      }
+    // The signed bytes, taken before the legacy rewrites below change them.
+    const bytes = signedBytes(manifest);
+    if (!bytes) {
+      return this.#fail(
+        new WebcatError(WebcatErrorCode.Manifest.VERIFY_FAILED),
+      );
     }
-    if (manifest.default_fallback && !manifest.fallback_hashes) {
-      manifest.fallback_hashes = [manifest.files[manifest.default_fallback]];
-    }
+    this.manifestHash = Uint8ArrayToBase64(await sha256(bytes));
 
-    const format_error = validateManifest(manifest);
+    const format_error = validateManifest(
+      manifest,
+      this.fetcher.config.minManifestSchema,
+    );
     if (format_error) {
       return this.#fail(format_error);
+    }
+
+    // A manifest without manifest_schema names its index and fallback files;
+    // they become directory keys and fallback_hashes (#263).
+    if (!hasSchema(manifest)) {
+      if (manifest.default_index) {
+        const suffix = "/" + manifest.default_index;
+        for (const path of Object.keys(manifest.files)) {
+          if (path.endsWith(suffix)) {
+            manifest.files[path.slice(0, 1 - suffix.length)] ??=
+              manifest.files[path];
+          }
+        }
+      }
+      if (manifest.default_fallback) {
+        manifest.fallback_hashes = [manifest.files[manifest.default_fallback]];
+      }
     }
 
     // Validate the default CSP
@@ -415,6 +446,45 @@ export class OriginState implements IOriginState {
     );
   }
 
+  /**
+   * Versions only go up and a version binds one manifest (spec manifest.md),
+   * checked against what this profile verified before for fqdn in the same
+   * cache partition, so that the baseline is no cross-site state.
+   */
+  async verifyBaseline(fqdn: string): Promise<void> {
+    if (!this.isManifestVerified()) return;
+    const { version } = this.manifest;
+    const seen = { version, hash: this.manifestHash };
+    type Seen = typeof seen;
+    const partition = this.#cachePartition;
+    const isPrivate = partition.cookieStoreId === "firefox-private";
+    const key = CacheKey(fqdn, partition);
+    // Like HSTS in Firefox, private windows never read persisted state.
+    // Firefox for Android has no history API, so a deletion by the user is not
+    // observable and baselines cannot be kept persistently there.
+    const area = isPrivate || !browser.history ? "session" : "local";
+    const own: Seen | undefined = await this.#db.baselines.get(key, area);
+    if (own) {
+      if (isNewerSemver(own.version, version)) {
+        return this.#fail(
+          new WebcatError(WebcatErrorCode.Baseline.DOWNGRADE, [
+            own.version,
+            version,
+          ]),
+        );
+      }
+      if (!isNewerSemver(version, own.version) && own.hash !== seen.hash) {
+        return this.#fail(
+          new WebcatError(WebcatErrorCode.Baseline.FORK, [version]),
+        );
+      }
+    }
+    // TODO: behind a setting, prompt the user when version is newer than own.
+    if (!own || isNewerSemver(version, own.version)) {
+      await this.#db.baselines.set({ [key]: seen }, area);
+    }
+  }
+
   verifyCSP(csp: string, pathname: string): boolean {
     if (!this.isManifestVerified()) {
       throw new Error("verifyCSP called before verifyManifest");
@@ -456,7 +526,7 @@ export class OriginState implements IOriginState {
 
     return {
       status: "verified_manifest",
-      enrollment_hash: this.enrollment_hash.toBase64(),
+      enrollment_hash: Uint8ArrayToBase64(this.enrollment_hash),
       manifest: this.manifest,
       enrollment: this.enrollment,
       signatures: this.signatures,
@@ -473,7 +543,7 @@ export class OriginState implements IOriginState {
     const restored = new OriginState(
       {} as Database,
       {} as BundleFetcher,
-      Uint8Array.fromBase64(pojo.enrollment_hash),
+      base64ToUint8Array(pojo.enrollment_hash),
       {} as CachePartition,
     );
     restored.status = pojo.status;

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, Mock, vi } from "vitest";
 
 vi.mock("../../src/browser/permissions", () => ({
   default: {
@@ -6,13 +6,19 @@ vi.mock("../../src/browser/permissions", () => ({
   },
 }));
 
+import {
+  canonicalizeJCS,
+  canonicalizeOLPC,
+  sha256,
+} from "@freedomofpress/crypto-browser";
+import { stringToUint8Array } from "@freedomofpress/crypto-browser";
 import { TrustedRoot } from "@freedomofpress/sigstore-browser";
 
 import { defaults } from "../../src/config";
-import { canonicalize } from "../../src/webcat/canonicalize";
+import { CacheKey } from "../../src/webcat/cache";
 import { WebcatDatabase } from "../../src/webcat/db";
-import { stringToUint8Array } from "../../src/webcat/encoding";
 import {
+  Bundle,
   Enrollment,
   EnrollmentTypes,
   Manifest,
@@ -26,7 +32,6 @@ import {
   WebcatErrorCode,
 } from "../../src/webcat/interfaces/errors";
 import { BundleFetcher, OriginState } from "../../src/webcat/originstate";
-import { SHA256 } from "../../src/webcat/utils";
 
 // --- Mocks ---
 vi.mock("../../src/webcat/validators", async () => {
@@ -96,8 +101,10 @@ vi.mock("../../src/webcat/validators", async () => {
   };
 });
 
+vi.stubGlobal("fetch", vi.fn());
+vi.stubGlobal("browser", { history: {} });
+
 function makeDummyFetcher(): BundleFetcher {
-  // base URL is irrelevant, fetch will never be awaited in these tests
   return new BundleFetcher("https://example.com", defaults);
 }
 
@@ -105,13 +112,8 @@ function makeDummyFetcher(): BundleFetcher {
 async function computeEnrollmentHash(
   enrollment: Enrollment,
 ): Promise<Uint8Array> {
-  const canonical = canonicalize(enrollment);
-  if (canonical === null) {
-    throw new Error("failed to canonicalize test enrollment");
-  }
-  const bytes = stringToUint8Array(canonical);
-  const digest = await SHA256(bytes);
-  return digest instanceof Uint8Array ? digest : new Uint8Array(digest);
+  const bytes = stringToUint8Array(canonicalizeJCS(enrollment));
+  return sha256(bytes);
 }
 
 // Dummy policy & signers
@@ -119,6 +121,77 @@ const TEST_POLICY_B64URL = "c29tZS1zaWdzdW0tcG9saWN5";
 const SIGNER1 = "c2lnbmVyMQ";
 const SIGNER2 = "c2lnbmVyMg";
 const SIGNER3 = "c2lnbmVyMw";
+
+describe("OriginState.isRequestSent", () => {
+  it("returns true when status is request_sent", () => {
+    const state = new OriginState(
+      {} as WebcatDatabase,
+      makeDummyFetcher(),
+      new Uint8Array(),
+      {
+        firstParty: "https://example.com",
+        cookieStoreId: "firefox-default",
+      },
+    );
+    expect(state.isRequestSent()).toBe(true);
+  });
+
+  it("returns false when status is not request_sent", () => {
+    const state = new OriginState(
+      {} as WebcatDatabase,
+      makeDummyFetcher(),
+      new Uint8Array(),
+      {
+        firstParty: "https://example.com",
+        cookieStoreId: "firefox-default",
+      },
+    );
+    state.status = "verified_enrollment";
+    expect(state.isRequestSent()).toBe(false);
+  });
+
+  it("returns false when enrollment is set", () => {
+    const state = new OriginState(
+      {} as WebcatDatabase,
+      makeDummyFetcher(),
+      new Uint8Array(),
+      {
+        firstParty: "https://example.com",
+        cookieStoreId: "firefox-default",
+      },
+    );
+    state.enrollment = {} as Enrollment;
+    expect(state.isRequestSent()).toBe(false);
+  });
+
+  it("returns false when manifest is set", () => {
+    const state = new OriginState(
+      {} as WebcatDatabase,
+      makeDummyFetcher(),
+      new Uint8Array(),
+      {
+        firstParty: "https://example.com",
+        cookieStoreId: "firefox-default",
+      },
+    );
+    state.manifest = {} as Manifest;
+    expect(state.isRequestSent()).toBe(false);
+  });
+
+  it("returns false when error is set", () => {
+    const state = new OriginState(
+      {} as WebcatDatabase,
+      makeDummyFetcher(),
+      new Uint8Array(),
+      {
+        firstParty: "https://example.com",
+        cookieStoreId: "firefox-default",
+      },
+    );
+    state.error = {} as WebcatError;
+    expect(state.isRequestSent()).toBe(false);
+  });
+});
 
 //
 // ─────────────────────────────────────────────
@@ -132,7 +205,7 @@ describe("OriginState.verifyEnrollment", () => {
   let db: WebcatDatabase;
   const cachePartition = {
     firstParty: "https://example.com",
-    incognito: false,
+    cookieStoreId: "firefox-default",
   };
 
   beforeEach(async () => {
@@ -149,7 +222,9 @@ describe("OriginState.verifyEnrollment", () => {
     };
 
     enrollmentHash = await computeEnrollmentHash(enrollment);
-    db = {} as WebcatDatabase;
+    db = {
+      getFQDNEnrollment: vi.fn(),
+    } as unknown as WebcatDatabase;
     state = new OriginState(
       db,
       makeDummyFetcher(),
@@ -165,6 +240,14 @@ describe("OriginState.verifyEnrollment", () => {
     expect(state.enrollment).toEqual(enrollment);
   });
 
+  it("accepts a valid enrollment from the fetcher", async () => {
+    state.fetcher.current.value = { enrollment } as Bundle;
+    await state.verifyEnrollment();
+
+    expect(state.isEnrollmentVerified()).toBe(true);
+    expect(state.enrollment).toEqual(enrollment);
+  });
+
   it("fails when enrollment hash mismatches", async () => {
     const different: SigsumEnrollment = { ...enrollment, threshold: 3 };
 
@@ -172,6 +255,140 @@ describe("OriginState.verifyEnrollment", () => {
 
     expect(state.isFailed()).toBe(true);
     expect(state.error?.code).toBe(WebcatErrorCode.Enrollment.MISMATCH);
+  });
+
+  it("fails when enrollment is not canonicalizable", async () => {
+    const noncanonicalizable: SigsumEnrollment = {
+      ...enrollment,
+      threshold: NaN,
+    };
+
+    await state.verifyEnrollment(noncanonicalizable);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Enrollment.MISMATCH);
+  });
+
+  it("fails when fetcher reports an error", async () => {
+    state.fetcher.current.error = new WebcatError(
+      WebcatErrorCode.Bundle.ENROLLMENT_MISSING,
+    );
+
+    await state.verifyEnrollment();
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error).toBe(state.fetcher.current.error);
+  });
+
+  it("throws when no enrollment is available", async () => {
+    await expect(state.verifyEnrollment()).rejects.toThrow(
+      "verifyEnrollment called before fetcher is ready",
+    );
+  });
+
+  it("falls back to previous enrollment when the current one is a mismatch", async () => {
+    state.fetcher.current.value = {
+      enrollment: { ...enrollment, threshold: 3 },
+    } as Bundle;
+    state.fetcher.previous.value = { enrollment } as Bundle;
+
+    await state.verifyEnrollment();
+
+    expect(state.isEnrollmentVerified()).toBe(true);
+    expect(state.enrollment).toBe(enrollment);
+  });
+
+  it("fails when the fallback enrollment is a mismatch", async () => {
+    state.fetcher.current.value = {
+      enrollment: { ...enrollment, threshold: 3 },
+    } as Bundle;
+    state.fetcher.previous.value = {
+      enrollment: { ...enrollment, threshold: 3 },
+    } as Bundle;
+
+    await state.verifyEnrollment();
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Enrollment.MISMATCH);
+  });
+
+  it("fails on invalid enrollment type", async () => {
+    enrollment = { ...enrollment, type: "custom" as EnrollmentTypes.Sigsum };
+    enrollmentHash = await computeEnrollmentHash(enrollment);
+    state = new OriginState(
+      db,
+      makeDummyFetcher(),
+      enrollmentHash,
+      cachePartition,
+    );
+
+    await state.verifyEnrollment(enrollment);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Enrollment.TYPE_INVALID);
+  });
+
+  // Enrollments hash under RFC 8785 with or without enrollment_schema.
+  const hashWith = async (
+    encode: (e: object) => string,
+    e: SigsumEnrollment,
+  ): Promise<Uint8Array> => sha256(stringToUint8Array(encode(e)));
+
+  it("accepts a legacy enrollment committed under RFC 8785", async () => {
+    const legacy = {
+      ...enrollment,
+      logs: { log1: "https://log.example.com\n" },
+    };
+    const legacyState = new OriginState(
+      db,
+      makeDummyFetcher(),
+      await hashWith(canonicalizeJCS, legacy),
+      cachePartition,
+    );
+
+    await legacyState.verifyEnrollment(legacy);
+
+    expect(legacyState.isEnrollmentVerified()).toBe(true);
+  });
+
+  it("rejects an enrollment older than the configured minimum schema", async () => {
+    const fetcher = new BundleFetcher("https://example.com", {
+      ...defaults,
+      minEnrollmentSchema: 1,
+    });
+    const minState = new OriginState(
+      db,
+      fetcher,
+      await hashWith(canonicalizeJCS, enrollment),
+      cachePartition,
+    );
+
+    await minState.verifyEnrollment(enrollment);
+
+    expect(minState.error?.code).toBe(
+      WebcatErrorCode.Enrollment.SCHEMA_DEPRECATED,
+    );
+  });
+
+  it("rejects an enrollment committed under OLPC canonical JSON", async () => {
+    const { cas_url: _, ...rest } = enrollment;
+    const versioned: SigsumEnrollment = {
+      ...rest,
+      enrollment_schema: 1,
+      logs: { log1: "https://log.example.com\n" },
+    };
+    const versionedState = new OriginState(
+      db,
+      makeDummyFetcher(),
+      await hashWith(canonicalizeOLPC, versioned),
+      cachePartition,
+    );
+
+    await versionedState.verifyEnrollment(versioned);
+
+    expect(versionedState.error?.code).toBe(
+      WebcatErrorCode.Enrollment.MISMATCH,
+    );
   });
 
   it("fails when signers is not an array", async () => {
@@ -250,6 +467,24 @@ describe("OriginState.verifyEnrollment", () => {
       WebcatErrorCode.Enrollment.THRESHOLD_IMPOSSIBLE,
     );
   });
+
+  it("accepts a delegation that matches the enrollment hash", async () => {
+    vi.mocked(db.getFQDNEnrollment).mockResolvedValueOnce(enrollmentHash);
+    await state.verifyEnrollment(enrollment, "example.com");
+
+    expect(state.isEnrollmentVerified()).toBe(true);
+    expect(state.enrollment).toEqual(enrollment);
+    expect(state.delegation).toEqual("example.com");
+  });
+
+  it("rejects a delegation that doesn't match the enrollment hash", async () => {
+    vi.mocked(db.getFQDNEnrollment).mockResolvedValueOnce(new Uint8Array());
+    await state.verifyEnrollment(enrollment, "example.com");
+
+    expect(state.isEnrollmentVerified()).toBe(true);
+    expect(state.enrollment).toEqual(enrollment);
+    expect(state.delegation).toBeUndefined();
+  });
 });
 
 //
@@ -265,7 +500,7 @@ describe("OriginState.verifyEnrollment (sigstore)", () => {
   const trustedRoot = {} as unknown as SigstoreEnrollment["trusted_root"];
   const cachePartition = {
     firstParty: "https://example.com",
-    incognito: false,
+    cookieStoreId: "firefox-default",
   };
 
   beforeEach(async () => {
@@ -354,7 +589,7 @@ describe("OriginState.verifyManifest", () => {
   let db: WebcatDatabase;
   const cachePartition = {
     firstParty: "https://example.com",
-    incognito: false,
+    cookieStoreId: "firefox-default",
   };
 
   const defaultCSP =
@@ -414,6 +649,38 @@ describe("OriginState.verifyManifest", () => {
     expect(state.manifest).toEqual(manifest);
   });
 
+  it("throws when called before verifyEnrollment", async () => {
+    state.status = "request_sent";
+    state.enrollment = undefined;
+
+    await expect(state.verifyManifest(manifest, signatures)).rejects.toThrow(
+      "verifyManifest called before verifyEnrollment",
+    );
+  });
+
+  it("accepts a valid manifest from the bundle", async () => {
+    state.status = "request_sent";
+    state.enrollment = undefined;
+    state.fetcher.current.value = {
+      enrollment,
+      manifest,
+      signatures,
+    };
+
+    await state.verifyEnrollment();
+    await state.verifyManifest();
+
+    expect(state.isManifestVerified()).toBe(true);
+    expect(state.manifest).toEqual(manifest);
+  });
+
+  it("fails when no manifest is available", async () => {
+    await state.verifyManifest();
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Bundle.MANIFEST_MISSING);
+  });
+
   it("fails when not enough signatures", async () => {
     const tooFew: SigsumSignatures = { [SIGNER1]: "signature1" };
 
@@ -446,7 +713,18 @@ describe("OriginState.verifyManifest", () => {
   });
 
   it("fails when fallback_hashes is malformed", async () => {
-    const badManifest = { ...manifest, fallback_hashes: ["/missing.html"] };
+    // fallback_hashes exists from manifest_schema 1 on, without the legacy fields.
+    const {
+      app: _app,
+      default_index: _i,
+      default_fallback: _f,
+      ...rest
+    } = manifest;
+    const badManifest = {
+      ...rest,
+      manifest_schema: 1 as const,
+      fallback_hashes: ["/missing.html"],
+    };
 
     await state.verifyManifest(badManifest, signatures);
 
@@ -459,7 +737,6 @@ describe("OriginState.verifyManifest", () => {
   it("rewrites legacy default_index and default_fallback", async () => {
     const legacy = {
       ...manifest,
-      fallback_hashes: undefined,
       default_index: "index.html",
       default_fallback: "/404.html",
       files: {
@@ -481,6 +758,16 @@ describe("OriginState.verifyManifest", () => {
     ]);
   });
 
+  it("fails when version missing", async () => {
+    const badManifest = { ...manifest };
+    // @ts-expect-error simulate missing version
+    delete badManifest.version;
+
+    await state.verifyManifest(badManifest, signatures);
+
+    expect(state.error?.code).toBe(WebcatErrorCode.Manifest.VERSION_MISSING);
+  });
+
   it("fails when wasm missing", async () => {
     const badManifest = { ...manifest };
     // @ts-expect-error simulate missing wasm
@@ -496,13 +783,157 @@ describe("OriginState.verifyManifest", () => {
     const validators = await import("../../src/webcat/validators");
     const mock = validators.witnessTimestampsFromCosignedTreeHead as Mock;
 
-    // Force timestamps extremely old
-    mock.mockResolvedValue([10, 20, 30]);
+    // Force timestamps extremely old, for this call only
+    mock.mockResolvedValueOnce([10, 20, 30]);
 
     await state.verifyManifest(manifest, signatures);
 
     expect(state.isFailed()).toBe(true);
     expect(state.error?.code).toBe(WebcatErrorCode.Manifest.EXPIRED);
+  });
+
+  it("fails on invalid enrollment type", async () => {
+    enrollment.type = "custom" as EnrollmentTypes;
+    await state.verifyManifest(manifest, signatures);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Enrollment.TYPE_INVALID);
+  });
+
+  it("fails on invalid default CSP", async () => {
+    const validators = await import("../../src/webcat/validators");
+    const mock = validators.validateCSP as Mock;
+    mock.mockThrowOnce(new Error());
+
+    await state.verifyManifest(manifest, signatures);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(
+      WebcatErrorCode.Manifest.DEFAULT_CSP_INVALID,
+    );
+  });
+
+  it("fails on invalid extra CSP", async () => {
+    const validators = await import("../../src/webcat/validators");
+    const mock = validators.validateCSP as Mock;
+    mock.mockReturnValueOnce(undefined).mockThrowOnce(new Error());
+
+    manifest.extra_csp["/path"] = "not a csp";
+    await state.verifyManifest(manifest, signatures);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(WebcatErrorCode.Manifest.EXTRA_CSP_INVALID);
+  });
+
+  it("fails on malformed extra CSP object", async () => {
+    manifest.extra_csp = Object.create({ "/path": "not a csp" });
+    await state.verifyManifest(manifest, signatures);
+
+    expect(state.isFailed()).toBe(true);
+    expect(state.error?.code).toBe(
+      WebcatErrorCode.Manifest.EXTRA_CSP_MALFORMED,
+    );
+  });
+
+  describe("verifyBaseline", () => {
+    type Seen = { version: string; hash: string };
+    const areas: Record<string, Record<string, Seen>> = {};
+    const baselines = {
+      get: async (k: string, a = "local") => areas[a]?.[k],
+      set: async (items: Record<string, Seen>, a = "local") =>
+        Object.assign((areas[a] ??= {}), items),
+    };
+    const key = (
+      cookieStoreId = "firefox-default",
+      firstParty = cachePartition.firstParty,
+    ) =>
+      CacheKey("example.com", { ...cachePartition, firstParty, cookieStoreId });
+    const verified = async (
+      cookieStoreId = "firefox-default",
+      firstParty = cachePartition.firstParty,
+    ) => {
+      const s = new OriginState(db, makeDummyFetcher(), enrollmentHash, {
+        ...cachePartition,
+        cookieStoreId,
+        firstParty,
+      });
+      await s.verifyEnrollment(enrollment);
+      await s.verifyManifest(structuredClone(manifest), signatures);
+      await s.verifyBaseline("example.com");
+      return s;
+    };
+
+    beforeEach(() => {
+      Object.assign(db, { baselines });
+      for (const a in areas) delete areas[a];
+    });
+
+    it("records the first manifest and accepts it again", async () => {
+      const first = await verified();
+      expect(areas.local[key()]).toEqual({
+        version: "1.0.0",
+        hash: first.manifestHash,
+      });
+      expect((await verified()).isManifestVerified()).toBe(true);
+    });
+
+    it("rejects a lower version", async () => {
+      areas.local = { [key()]: { version: "1.0.1", hash: "x" } };
+      const s = await verified();
+      expect(s.error?.code).toBe(WebcatErrorCode.Baseline.DOWNGRADE);
+    });
+
+    it("rejects another manifest under a seen version", async () => {
+      areas.local = { [key()]: { version: "v1.0.0", hash: "x" } };
+      const s = await verified();
+      expect(s.error?.code).toBe(WebcatErrorCode.Baseline.FORK);
+    });
+
+    it("replaces the baseline with a newer version", async () => {
+      areas.local = { [key()]: { version: "0.9.0", hash: "x" } };
+      const s = await verified();
+      expect(areas.local[key()]).toEqual({
+        version: "1.0.0",
+        hash: s.manifestHash,
+      });
+    });
+
+    it("shares nothing across first parties or containers", async () => {
+      areas.local = { [key()]: { version: "1.0.1", hash: "x" } };
+      const other = "https://other.example";
+      expect((await verified(undefined, other)).isManifestVerified()).toBe(
+        true,
+      );
+      expect((await verified("firefox-container-2")).isManifestVerified()).toBe(
+        true,
+      );
+      expect(Object.keys(areas.local).sort()).toEqual(
+        [key(), key(undefined, other), key("firefox-container-2")].sort(),
+      );
+    });
+
+    it("uses only the session area without the history API", async () => {
+      vi.stubGlobal("browser", {});
+      try {
+        const s = await verified();
+        expect(areas.local).toBeUndefined();
+        expect(areas.session[key()].hash).toBe(s.manifestHash);
+      } finally {
+        vi.stubGlobal("browser", { history: {} });
+      }
+    });
+
+    it("neither reads nor writes the local area in private windows", async () => {
+      areas.local = { [key()]: { version: "1.0.1", hash: "x" } };
+      const s = await verified("firefox-private");
+      expect(s.isManifestVerified()).toBe(true);
+      expect(Object.keys(areas.local)).toEqual([key()]);
+      expect(areas.session[key("firefox-private")].hash).toBe(s.manifestHash);
+      areas.session[key("firefox-private")].version = "1.0.1";
+      expect((await verified("firefox-private")).error?.code).toBe(
+        WebcatErrorCode.Baseline.DOWNGRADE,
+      );
+    });
   });
 });
 
@@ -521,7 +952,7 @@ describe("OriginState.verifyManifest (sigstore)", () => {
   const trustedRoot = {} as unknown as SigstoreEnrollment["trusted_root"];
   const cachePartition = {
     firstParty: "https://example.com",
-    incognito: false,
+    cookieStoreId: "firefox-default",
   };
 
   const defaultCSP =
@@ -603,7 +1034,7 @@ describe("OriginStateVerifiedManifest.verifyCSP", () => {
 
   const cachePartition = {
     firstParty: "https://example.com",
-    incognito: false,
+    cookieStoreId: "firefox-default",
   };
   const defaultCSP =
     "default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'";
@@ -633,7 +1064,7 @@ describe("OriginStateVerifiedManifest.verifyCSP", () => {
     await state.verifyEnrollment(enrollment);
 
     const manifest: Manifest = {
-      app: "test-app",
+      manifest_schema: 1,
       version: "1.0.0",
       default_csp: defaultCSP,
       extra_csp: {
@@ -648,9 +1079,10 @@ describe("OriginStateVerifiedManifest.verifyCSP", () => {
       wasm: [],
     };
 
-    state.status = "verified_manifest";
-    state.manifest = manifest;
-    state.validUntil = 0;
+    await state.verifyManifest(manifest, {
+      [SIGNER1]: "signature1",
+      [SIGNER2]: "signature2",
+    });
   });
 
   it("matches default CSP for /", () => {
@@ -662,6 +1094,11 @@ describe("OriginStateVerifiedManifest.verifyCSP", () => {
     expect(state.verifyCSP(csp, "/admin")).toBe(true);
   });
 
+  it("matches extra CSP for prefix match", () => {
+    const csp = "default-src 'none'; script-src 'self' 'unsafe-inline';";
+    expect(state.verifyCSP(csp, "/admin/index.html")).toBe(true);
+  });
+
   it("falls back to default CSP", () => {
     expect(state.verifyCSP(defaultCSP, "/other")).toBe(true);
   });
@@ -669,5 +1106,226 @@ describe("OriginStateVerifiedManifest.verifyCSP", () => {
   it("returns false for incorrect CSP", () => {
     const badCsp = "default-src 'self'; script-src 'self';";
     expect(state.verifyCSP(badCsp, "/")).toBe(false);
+  });
+
+  it("throws when called before verifyManifest", () => {
+    state.status = "verified_enrollment";
+    state.manifest = undefined;
+    state.validUntil = undefined;
+    expect(() => state.verifyCSP(defaultCSP, "/")).toThrow(
+      "verifyCSP called before verifyManifest",
+    );
+  });
+});
+
+describe("OriginState.toPOJO", () => {
+  let enrollment: Enrollment;
+  let enrollmentHash: Uint8Array;
+  let state: OriginState;
+  let db: WebcatDatabase;
+
+  const cachePartition = {
+    firstParty: "https://example.com",
+    cookieStoreId: "firefox-default",
+  };
+  const defaultCSP =
+    "default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'";
+
+  beforeEach(async () => {
+    enrollment = {
+      type: EnrollmentTypes.Sigsum,
+      policy: TEST_POLICY_B64URL,
+      signers: [SIGNER1, SIGNER2],
+      threshold: 1,
+      max_age: 360000,
+      cas_url: "https://cas.example.com",
+      logs: {
+        log1: "https://log.example.com",
+      },
+    };
+
+    enrollmentHash = await computeEnrollmentHash(enrollment);
+    db = {} as WebcatDatabase;
+    state = new OriginState(
+      db,
+      makeDummyFetcher(),
+      enrollmentHash,
+      cachePartition,
+    );
+
+    await state.verifyEnrollment(enrollment);
+
+    const manifest: Manifest = {
+      manifest_schema: 1,
+      version: "1.0.0",
+      default_csp: defaultCSP,
+      extra_csp: {
+        "/admin": "default-src 'none'; script-src 'self' 'unsafe-inline';",
+      },
+      fallback_hashes: ["hash1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+      timestamp: new Date().toISOString(),
+      files: {
+        "/index.html": "hash1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "/admin/index.html": "hash2_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      },
+      wasm: [],
+    };
+
+    await state.verifyManifest(manifest, {
+      [SIGNER1]: "signature1",
+      [SIGNER2]: "signature2",
+    });
+  });
+
+  it("round-trips", () => {
+    const pojo = state.toPOJO();
+    const json = JSON.stringify(pojo);
+    const other = OriginState.fromPOJO(JSON.parse(json));
+    expect(other).not.toBe(state);
+    expect(other.isManifestVerified()).toBe(true);
+    expect(other.manifest).toStrictEqual(state.manifest);
+  });
+
+  it("throws when called before verifyManifest", () => {
+    state.status = "verified_enrollment";
+    state.manifest = undefined;
+    state.validUntil = undefined;
+    expect(() => state.toPOJO()).toThrow(
+      "cannot serialize OriginState before verifying the manifest",
+    );
+  });
+
+  it("throws when restoring from invalid state", () => {
+    const pojo = state.toPOJO();
+    pojo.status = "verified_enrollment" as typeof pojo.status;
+    expect(() => OriginState.fromPOJO(pojo)).toThrow(
+      "cannot deserialize an unverified OriginState",
+    );
+  });
+});
+
+describe("BundleFetcher", () => {
+  function mockFetch(bundle: null | string | Error, status = 200) {
+    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request) => {
+      if (url.toString().endsWith(defaults.bundlePath)) {
+        if (bundle instanceof Error) {
+          throw bundle;
+        }
+        return new Response(bundle, { status });
+      } else {
+        return new Response(
+          JSON.stringify({
+            enrollment: {},
+            manifest: {},
+            signatures: {},
+          }),
+        );
+      }
+    });
+  }
+
+  afterEach(() => {
+    vi.mocked(fetch).mockReset();
+  });
+
+  it("should report an error when fetch fails", async () => {
+    mockFetch(new TypeError());
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(WebcatErrorCode.Fetch.FETCH_ERROR);
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should report an error when fetch returns non-200", async () => {
+    mockFetch(null, 404);
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(WebcatErrorCode.Fetch.FETCH_ERROR);
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should report an error when fetched JSON is invalid", async () => {
+    mockFetch("x");
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(WebcatErrorCode.Bundle.MALFORMED);
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should report an error when fetched JSON is missing enrollment", async () => {
+    mockFetch(
+      JSON.stringify({
+        manifest: {},
+        signatures: {},
+      }),
+    );
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(
+      WebcatErrorCode.Bundle.ENROLLMENT_MISSING,
+    );
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should report an error when fetched JSON is missing manifest", async () => {
+    mockFetch(
+      JSON.stringify({
+        enrollment: {},
+        signatures: {},
+      }),
+    );
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(
+      WebcatErrorCode.Bundle.MANIFEST_MISSING,
+    );
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should report an error when fetched JSON is missing signatures", async () => {
+    mockFetch(
+      JSON.stringify({
+        enrollment: {},
+        manifest: {},
+      }),
+    );
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    expect(fetcher.current.error?.code).toBe(
+      WebcatErrorCode.Bundle.SIGNATURES_MISSING,
+    );
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBeDefined();
+  });
+
+  it("should fetch and parse bundles only once", async () => {
+    mockFetch(new TypeError());
+    const fetcher = makeDummyFetcher();
+    await fetcher.awaitAll();
+    const error = fetcher.current.error;
+    expect(error?.code).toBe(WebcatErrorCode.Fetch.FETCH_ERROR);
+    expect(fetcher.current.value).toBeUndefined();
+    const bundle = fetcher.previous.value;
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(bundle).toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    await fetcher.awaitAll();
+    expect(fetcher.current.error).toBe(error);
+    expect(fetcher.current.value).toBeUndefined();
+    expect(fetcher.previous.error).toBeUndefined();
+    expect(fetcher.previous.value).toBe(bundle);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

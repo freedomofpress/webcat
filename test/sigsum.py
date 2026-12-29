@@ -20,6 +20,7 @@ class BundleGenerator:
     def __init__(self):
         self._tmp_ctx = TemporaryDirectory()
         self.tmp = self._tmp_ctx.name
+        self._signed = set()
         run(["sigsum-key", "generate", "-o", "key1"], cwd=self.tmp, check=True)
         hex1 = run(["sigsum-key", "to-hex", "-k", "key1.pub"],
                    cwd=self.tmp, check=True, capture_output=True, text=True)
@@ -32,7 +33,6 @@ class BundleGenerator:
              "--policy-file", "trust_policy",
              "--threshold", "1",
              "--max-age", "15552000",
-             "--cas-url", "https://cas.demoelement.com",
              "--signer", hex1.stdout,
              "--signer", hex2.stdout,
              "--output", "enrollment.json"],
@@ -47,6 +47,11 @@ class BundleGenerator:
         source_path = abspath(source_path)
         config_path = abspath(config_path) if config_path else join(source_path, "webcat.config.json")
         output_path = abspath(output_path) if output_path else join(source_path, ".well-known/webcat/bundle.json")
+        # pytest re-runs a session fixture for every parameter set, which would
+        # sign the same inputs and submit them to the log before almost every test
+        if (source_path, config_path, output_path) in self._signed:
+            return
+        self._signed.add((source_path, config_path, output_path))
         run(["webcat", "manifest", "generate",
              "--policy-file", "trust_policy",
              "--config", config_path,
@@ -55,6 +60,7 @@ class BundleGenerator:
             cwd=self.tmp, check=True)
         run(["webcat", "manifest", "sign",
              "--policy-file", "trust_policy",
+             "-e", "enrollment.json",
              "-i", "manifest_unsigned.json",
              "-k", "key1",
              "-o", "manifest.json"],

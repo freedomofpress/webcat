@@ -17,11 +17,7 @@ import {
   BundleFetcherConfig,
   OriginState,
 } from "../../src/webcat/originstate";
-import {
-  enforceHTTPS,
-  validateOrigin,
-  validateProtocolAndPort,
-} from "../../src/webcat/request";
+import { enforceHTTPS, validateOrigin } from "../../src/webcat/request";
 import { WebcatUI } from "../../src/webcat/ui";
 
 vi.mock("../../src/webcat/originstate", () => {
@@ -47,53 +43,6 @@ vi.mock("../../src/webcat/originstate", () => {
       },
     ),
   };
-});
-
-describe("validateProtocolAndPort", () => {
-  it("allows https with default port", () => {
-    const url = new URL("https://example.com");
-    expect(validateProtocolAndPort(url)).toBe(true);
-  });
-
-  it("allows https with explicit port 443", () => {
-    const url = new URL("https://example.com:443");
-    expect(validateProtocolAndPort(url)).toBe(true);
-  });
-
-  it("allows http with default port", () => {
-    const url = new URL("http://example.com");
-    expect(validateProtocolAndPort(url)).toBe(true);
-  });
-
-  it("allows http with explicit port 80", () => {
-    const url = new URL("http://example.com:80");
-    expect(validateProtocolAndPort(url)).toBe(true);
-  });
-
-  it("rejects https with a non-standard port", () => {
-    const url = new URL("https://example.com:8443");
-    expect(validateProtocolAndPort(url)).toBe(false);
-  });
-
-  it("rejects http with a non-standard port", () => {
-    const url = new URL("http://example.com:8080");
-    expect(validateProtocolAndPort(url)).toBe(false);
-  });
-
-  it("rejects unsupported protocol (ftp)", () => {
-    const url = new URL("ftp://example.com");
-    expect(validateProtocolAndPort(url)).toBe(false);
-  });
-
-  it("rejects unsupported protocol (file)", () => {
-    const url = new URL("file:///etc/passwd");
-    expect(validateProtocolAndPort(url)).toBe(false);
-  });
-
-  it("rejects data: URLs", () => {
-    const url = new URL("data:text/plain,hello");
-    expect(validateProtocolAndPort(url)).toBe(false);
-  });
 });
 
 describe("enforceHTTPS", () => {
@@ -167,20 +116,18 @@ describe("validateOrigin", () => {
     vi.mocked(db.getFQDNEnrollment).mockResolvedValue(
       new Uint8Array([1, 2, 3]),
     );
-    await validateOrigin(
-      db,
-      ui,
-      {
-        url: "https://example.com/",
-        tabId: 34,
-        type: "main_frame",
-        state: {
-          isFrame: true,
-        },
+    const details = {
+      url: "https://example.com/",
+      tabId: 34,
+      type: "main_frame",
+      state: {
+        isFrame: true,
       },
-      cfg,
-    );
-    expect(ui.showIcon).toHaveBeenCalledExactlyOnceWith(34);
+    };
+    await validateOrigin(db, ui, details, cfg);
+    expect(ui.showIcon).toHaveBeenCalledExactlyOnceWith(34, {
+      targetDetails: details,
+    });
   });
 
   it("does not call ui.showIcon on sub-frames", async () => {

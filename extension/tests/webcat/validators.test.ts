@@ -1,22 +1,41 @@
 // validateCSP.test.ts
 // No browser/permissions mock: validators must load without a `browser`
 // global so tooling (e.g. webcat-cli) can import them.
+import {
+  stringToUint8Array,
+  Uint8ArrayToBase64Url,
+  Uint8ArrayToHex,
+} from "@freedomofpress/crypto-browser";
+import {
+  SigstoreBundle,
+  TrustedRoot,
+  VerificationPolicy,
+  X509Certificate,
+  X509Extension,
+} from "@freedomofpress/sigstore-browser";
 import { hashKey, importKey } from "@freedomofpress/sigsum/dist/crypto";
 import { compilePolicy } from "@freedomofpress/sigsum/dist/policyCompiler";
 import { RawPublicKey } from "@freedomofpress/sigsum/dist/types";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  Uint8ArrayToBase64Url,
-  Uint8ArrayToHex,
-} from "../../src/webcat/encoding";
-import { EnrollmentTypes, Manifest } from "../../src/webcat/interfaces/bundle";
+  Enrollment,
+  EnrollmentTypes,
+  Manifest,
+  SigstoreEnrollment,
+  SigstoreSignatures,
+  SigsumEnrollment,
+  SigsumSignatures,
+} from "../../src/webcat/interfaces/bundle";
 import { WebcatErrorCode } from "../../src/webcat/interfaces/errors";
 import {
   cspErrors,
   RESTRICTED_DIRECTIVES,
   validateCSP,
   validateManifest,
+  validateSigstoreEnrollment,
+  validateSigsumEnrollment,
+  verifySigstoreManifest,
   verifySigsumManifest,
 } from "../../src/webcat/validators";
 
@@ -39,6 +58,25 @@ vi.mock("../../src/webcat/logger", () => ({
     addLog: vi.fn(),
   },
 }));
+const mockVerifyArtifactPolicy = vi.fn(
+  async (policy: VerificationPolicy, bundle: SigstoreBundle) => {
+    await policy.verify(
+      bundle.verificationMaterial.certificate as unknown as X509Certificate,
+    );
+    return true;
+  },
+);
+vi.mock("@freedomofpress/sigstore-browser", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@freedomofpress/sigstore-browser")
+  >()),
+  SigstoreVerifier: class {
+    loadSigstoreRoot = vi.fn();
+    verifyArtifactPolicy = mockVerifyArtifactPolicy;
+  },
+}));
+
+vi.useFakeTimers();
 
 describe("cspErrors", () => {
   it("reports every problem, not just the first", () => {
@@ -81,6 +119,63 @@ describe("cspErrors", () => {
   });
 });
 
+describe("sandbox", () => {
+  const base = "default-src 'none'; script-src 'self'";
+  const required = {
+    directive: "sandbox",
+    message: "frames may load from another origin, and sandbox is not defined.",
+  };
+  it("is required when a frame may load from another origin", () => {
+    expect(cspErrors(`${base}; frame-src https://x.example`)).toEqual([
+      required,
+    ]);
+    // 'none' next to a host is ignored by browsers
+    expect(cspErrors(`${base}; frame-src 'none' blob:`)).toEqual([required]);
+    // frame-src falls back to child-src, then default-src, then unrestricted
+    expect(cspErrors(`${base}; child-src data:; worker-src 'self'`)).toEqual([
+      required,
+    ]);
+    expect(
+      cspErrors(
+        "script-src 'self'; style-src 'self'; object-src 'none'; worker-src 'self'",
+      ),
+    ).toEqual([required]);
+    expect(cspErrors(`${base}; frame-src https://x.example; sandbox`)).toEqual(
+      [],
+    );
+    expect(
+      cspErrors(
+        `${base}; frame-src *; sandbox allow-scripts ALLOW-SAME-ORIGIN allow-forms allow-popups allow-modals allow-downloads`,
+      ),
+    ).toEqual([]);
+  });
+  it("is not required for same-origin frames or no frames", () => {
+    expect(cspErrors(`${base}; frame-src 'self'`)).toEqual([]);
+    expect(cspErrors(`${base}; frame-src 'none' 'self'`)).toEqual([]);
+    expect(cspErrors(`${base}; frame-src`)).toEqual([]);
+    expect(cspErrors(`${base}; child-src 'self'; worker-src 'self'`)).toEqual(
+      [],
+    );
+    expect(cspErrors(base)).toEqual([]);
+  });
+  it("cannot lift top navigation or popup escape", () => {
+    for (const flag of [
+      "allow-top-navigation",
+      "allow-top-navigation-by-user-activation",
+      "allow-top-navigation-to-custom-protocols",
+      "allow-popups-to-escape-sandbox",
+    ]) {
+      expect(cspErrors(`${base}; sandbox allow-scripts ${flag}`)).toEqual([
+        {
+          directive: "sandbox",
+          source: flag,
+          message: `sandbox cannot contain ${flag} which is unsupported.`,
+        },
+      ]);
+    }
+  });
+});
+
 describe("RESTRICTED_DIRECTIVES", () => {
   it("lists exactly the directives where cspErrors rejects another origin", () => {
     const rejects = (dir: string) =>
@@ -100,6 +195,7 @@ describe("RESTRICTED_DIRECTIVES", () => {
       "style-src-attr",
       "object-src",
       "worker-src",
+      "sandbox",
       "child-src",
       "frame-src",
       "img-src",
@@ -225,6 +321,7 @@ describe("validateCSP", () => {
       "style-src 'self'",
       "object-src 'none'",
       "worker-src 'self'",
+      "sandbox allow-scripts allow-same-origin",
     ];
     for (const frames of [
       [],
@@ -382,7 +479,7 @@ describe("validateCSP", () => {
 
   it("should pass with child-src and an explicit worker-src", () => {
     const csp =
-      "default-src 'none'; script-src 'self'; child-src blob:; worker-src 'self'";
+      "default-src 'none'; script-src 'self'; child-src blob:; worker-src 'self'; sandbox";
     expect(validateCSP(csp)).toBeUndefined();
   });
 
@@ -433,9 +530,39 @@ describe("validateCSP", () => {
   });
 });
 
+describe("validateSigsumEnrollment", () => {
+  const enrollment: Enrollment = {
+    type: EnrollmentTypes.Sigsum,
+    policy: "policy",
+    signers: ["signer1", "signer2", "signer3"],
+    threshold: 2,
+    max_age: 3600,
+    logs: {
+      log1: "https://log.example.com",
+    },
+  };
+
+  it("accepts a valid enrollment", () => {
+    expect(validateSigsumEnrollment(enrollment)).toBeNull();
+  });
+});
+
+describe("validateSigstoreEnrollment", () => {
+  const enrollment: Enrollment = {
+    type: EnrollmentTypes.Sigstore,
+    trusted_root: {} as TrustedRoot,
+    claims: { "2.5.29.17": "alice@example.com" },
+    max_age: 3600,
+  };
+
+  it("accepts a valid enrollment", () => {
+    expect(validateSigstoreEnrollment(enrollment)).toBeNull();
+  });
+});
+
 describe("validateManifest", () => {
   const manifest: Manifest = {
-    app: "app",
+    manifest_schema: 1,
     version: "1.0.0",
     default_csp: "default-src 'self'",
     extra_csp: {},
@@ -501,10 +628,15 @@ describe("verifySigsumManifest", () => {
       (await hashKey(await importKey(new RawPublicKey(raw)))).bytes,
     );
 
-  // Builds a policy with one witness per offset (quorum "any", or "none" when
+  // Builds a policy with one witness per offset (quorum "all", or "none" when
   // there are no witnesses) and a cosigned tree head whose cosignature
-  // timestamps are now + offset. Verifies a manifest carrying that tree head.
-  const verify = async (offsets: number[], withTimestamp = true) => {
+  // timestamps are now + offset. Passing withQuorum = false omits the last
+  // cosignature. Verifies a manifest carrying that tree head.
+  const verify = async (
+    offsets: number[],
+    withTimestamp: boolean | number = true,
+    withQuorum = true,
+  ) => {
     const log = await rawKey();
     const witnesses = await Promise.all(offsets.map(rawKey));
     const names = witnesses.map((_, i) => `w${i}`);
@@ -514,11 +646,17 @@ describe("verifySigsumManifest", () => {
           .map((w, i) => `witness ${names[i]} ${Uint8ArrayToHex(w)}\n`)
           .join("") +
         (witnesses.length
-          ? `group g any ${names.join(" ")}\nquorum g\n`
+          ? `group g all ${names.join(" ")}\nquorum g\n`
           : "quorum none\n"),
     );
+    if (!withQuorum) {
+      witnesses.pop();
+    }
 
-    const now = Math.floor(Date.now() / 1000);
+    const now =
+      typeof withTimestamp === "number"
+        ? withTimestamp
+        : Math.floor(Date.now() / 1000);
     const sig = "00".repeat(64);
     const treeHead = [
       "tree_size=1",
@@ -584,6 +722,385 @@ describe("verifySigsumManifest", () => {
     const { result } = await verify([-10], false);
     expect(result).toMatchObject({
       code: WebcatErrorCode.Manifest.TIMESTAMP_MISSING,
+    });
+  });
+
+  it("rejects when no log key verifies the tree head", async () => {
+    const { verifySignedTreeHead } =
+      await import("@freedomofpress/sigsum/dist/crypto");
+    vi.mocked(verifySignedTreeHead).mockResolvedValueOnce(false);
+    const { result } = await verify([-10]);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects on unsatisfied quorum caused by missing cosignature", async () => {
+    const { result } = await verify([-10, 100000], true, false);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects on unsatisfied quorum caused by bad cosignature", async () => {
+    const { verifyCosignedTreeHead } =
+      await import("@freedomofpress/sigsum/dist/crypto");
+    vi.mocked(verifyCosignedTreeHead)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const { result } = await verify([-10, 100000], true);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.TIMESTAMP_VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest that cannot be canonicalized", async () => {
+    const result = await verifySigsumManifest(
+      {} as SigsumEnrollment,
+      {
+        x: NaN,
+      } as unknown as Manifest,
+      {},
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects on missing signatures", async () => {
+    const result = await verifySigsumManifest(
+      {} as SigsumEnrollment,
+      {} as Manifest,
+      undefined as unknown as SigsumSignatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Bundle.SIGNATURES_MISSING,
+    });
+  });
+
+  it("ignores a signer not present in the enrollment", async () => {
+    const signer = Uint8ArrayToBase64Url(await rawKey());
+    const result = await verifySigsumManifest(
+      {
+        threshold: 1,
+      } as SigsumEnrollment,
+      {} as Manifest,
+      {
+        [signer]: "proof",
+      },
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.THRESHOLD_UNSATISFIED,
+    });
+  });
+
+  it("rejects when a signature fails to verify", async () => {
+    const { verifyMessageWithCompiledPolicy } =
+      await import("@freedomofpress/sigsum");
+    vi.mocked(verifyMessageWithCompiledPolicy).mockRejectedValueOnce(
+      new Error(),
+    );
+    const { result } = await verify([-10]);
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest with a timestamp in the future", async () => {
+    const { result } = await verify(
+      [-10],
+      Math.floor(Date.now() / 1000) + 3600,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.NOT_YET_VALID,
+    });
+  });
+
+  it("rejects an expired manifest", async () => {
+    const { result } = await verify(
+      [-10],
+      Math.floor(Date.now() / 1000) - 3600,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.EXPIRED,
+    });
+  });
+});
+
+describe("verifySigstoreManifest", () => {
+  let enrollment: SigstoreEnrollment;
+  let manifest: Manifest;
+  let signatures: SigstoreSignatures;
+  let certificate: {
+    -readonly [P in keyof X509Certificate]: X509Certificate[P];
+  };
+
+  beforeEach(() => {
+    enrollment = {
+      type: EnrollmentTypes.Sigstore,
+      trusted_root: {} as TrustedRoot,
+      claims: {
+        "2.5.29.17": "example.com",
+      },
+      max_age: 3600,
+    };
+    manifest = {} as Manifest;
+    certificate = {
+      notBefore: new Date(),
+      extSubjectAltName: {
+        otherName: vi.fn(() => "example.com"),
+      } as unknown as X509Certificate["extSubjectAltName"],
+      extension: vi.fn(),
+    } as unknown as X509Certificate;
+    signatures = [
+      {
+        verificationMaterial: {
+          certificate,
+        },
+      } as unknown as SigstoreBundle,
+    ];
+  });
+
+  it("accepts a valid manifest", async () => {
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on missing SAN", async () => {
+    certificate.extSubjectAltName = undefined;
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Certificate missing SubjectAlternativeName"],
+    });
+  });
+
+  it("rejects on SAN mismatch", async () => {
+    enrollment.claims["2.5.29.17"] = "bad SAN";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: SAN mismatch for 2.5.29.17: expected 'bad SAN'"],
+    });
+  });
+
+  it("accepts an RFC 822 SAN", async () => {
+    vi.mocked(certificate.extSubjectAltName?.otherName)?.mockReturnValue(
+      undefined,
+    );
+    (
+      certificate.extSubjectAltName as unknown as Record<string, string>
+    ).rfc822Name = "example.com";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("accepts a URI SAN", async () => {
+    vi.mocked(certificate.extSubjectAltName?.otherName)?.mockReturnValue(
+      undefined,
+    );
+    (certificate.extSubjectAltName as unknown as Record<string, string>).uri =
+      "example.com";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on missing extension", async () => {
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Certificate missing extension 1.2.3.4"],
+    });
+  });
+
+  it("accepts DER-wrapped string in extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {
+        subs: [{ value: stringToUint8Array("claim") }],
+      },
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("accepts raw octet string in extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("claim"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on non-decodable extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {
+        subs: [{ value: {} }],
+      },
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: ["bundle 0: Unable to decode extension 1.2.3.4"],
+    });
+  });
+
+  it("accepts extension by prefix", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("claiming something"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "^claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toBe(
+      Math.floor(certificate.notBefore.getTime() / 1000) + 3600,
+    );
+  });
+
+  it("rejects on mismatching extension", async () => {
+    vi.mocked(certificate.extension).mockReturnValue({
+      valueObj: {},
+      value: stringToUint8Array("not the claimed value"),
+    } as unknown as X509Extension);
+
+    enrollment.claims["1.2.3.4"] = "claim";
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+      details: [
+        "bundle 0: Extension 1.2.3.4 mismatch: got 'not the claimed value', expected 'claim'",
+      ],
+    });
+  });
+
+  it("rejects a certificate issued in the future", async () => {
+    certificate.notBefore = new Date(Date.now() + 3600 * 1000);
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.NOT_YET_VALID,
+      details: [
+        `${Math.floor(certificate.notBefore.getTime() / 1000)}`,
+        `${Math.floor(Date.now() / 1000)}`,
+      ],
+    });
+  });
+
+  it("rejects an expired manifest", async () => {
+    certificate.notBefore = new Date(
+      Date.now() - (enrollment.max_age + 1) * 1000,
+    );
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.EXPIRED,
+      details: [
+        "3600",
+        `${Math.floor(certificate.notBefore.getTime() / 1000)}`,
+      ],
+    });
+  });
+
+  it("rejects missing signatures", async () => {
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      undefined as unknown as SigstoreSignatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Bundle.SIGNATURES_MISSING,
+    });
+  });
+
+  it("rejects a manifest that cannot be canonicalized", async () => {
+    manifest.version = NaN as unknown as string;
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
+    });
+  });
+
+  it("rejects a manifest that does not verify against the policy", async () => {
+    mockVerifyArtifactPolicy.mockResolvedValueOnce(false);
+    const result = await verifySigstoreManifest(
+      enrollment,
+      manifest,
+      signatures,
+    );
+    expect(result).toMatchObject({
+      code: WebcatErrorCode.Manifest.VERIFY_FAILED,
     });
   });
 });
