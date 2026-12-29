@@ -3,7 +3,7 @@
 import webcat from "@freedomofpress/webcat";
 
 webcat.start({
-  endpoint: "http://localhost:1234/",
+  endpoint: globalThis.browser.runtime.getURL("updates/"),
   localDataPath: "webcat/data",
   staticHookPath: "webcat/hooks/content.js",
   iconPaths: (p) => `webcat/icons/${p.name}.SVG`,
