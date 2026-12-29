@@ -2,10 +2,12 @@
 // webcat/ instead of the extension's default root-level paths
 import webcat from "@freedomofpress/webcat";
 
-webcat.start({
-  endpoint: "http://localhost:1234/",
-  localDataPath: "webcat/data",
-  staticHookPath: "webcat/hooks/content.js",
-  iconPaths: (p) => `webcat/icons/${p.name}.SVG`,
-  pagePaths: (p) => `webcat/pages/${p.name}.html`,
+Object.assign(globalThis, {
+  webcat: webcat.start({
+    endpoint: globalThis.browser.runtime.getURL("updates/"),
+    localDataPath: "webcat/data",
+    staticHookPath: "webcat/hooks/content.js",
+    iconPaths: (p) => `webcat/icons/${p.name}.SVG`,
+    pagePaths: (p) => `webcat/pages/${p.name}.html`,
+  }),
 });

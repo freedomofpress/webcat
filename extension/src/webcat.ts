@@ -38,7 +38,7 @@ export default {
     const db = new WebcatDatabase(cfg);
     const ui = new WebcatUI(db, db.namespace("ui"), cfg);
     const requestHandler = new WebcatRequestHandler(db, ui, cfg);
-    const updater = new EnrollmentUpdater(Object.assign({ database: db }, cfg));
+    const updater = new EnrollmentUpdater(db, cfg, db.namespace("updater"));
 
     requestHandler.bindAll();
     requestHandler.addEventListener(
@@ -65,15 +65,10 @@ export default {
     });
     updater.start();
 
-    if (import.meta.env.VITE_TESTING) {
-      Object.defineProperty(globalThis, "state", {
-        value: {
-          config: cfg,
-          origins: db.origins,
-          nonOrigins: db.nonOrigins,
-          baselines: db.baselines,
-        },
-      });
-    }
+    return {
+      config: cfg,
+      database: db,
+      updater,
+    };
   },
 };

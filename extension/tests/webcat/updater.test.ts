@@ -95,10 +95,9 @@ describe("isDue", () => {
 
   beforeEach(() => {
     db = createMockDb();
-    updater = new EnrollmentUpdater({
+    updater = new EnrollmentUpdater(db as never, {
       localDataPath: "data",
       endpoint: "https://example.com/",
-      database: db as never,
       validatorSet: {} as ValidatorJson,
       chainId: "test-chain",
     });
@@ -169,10 +168,9 @@ describe("update", () => {
 
   beforeEach(() => {
     db = createMockDb();
-    updater = new EnrollmentUpdater({
+    updater = new EnrollmentUpdater(db as never, {
       localDataPath: "data",
       endpoint: "https://example.com/",
-      database: db as never,
       validatorSet: {} as ValidatorJson,
       chainId: "test-chain",
     });
@@ -296,10 +294,9 @@ describe("handleUpdateAlarm", () => {
 
   beforeEach(async () => {
     db = createMockDb();
-    updater = new EnrollmentUpdater({
+    updater = new EnrollmentUpdater(db as never, {
       localDataPath: "data",
       endpoint: "https://example.com/",
-      database: db as never,
       validatorSet: {} as ValidatorJson,
       chainId: "test-chain",
     });
@@ -375,10 +372,9 @@ describe("retryIfFailed", () => {
 
   beforeEach(() => {
     db = createMockDb();
-    updater = new EnrollmentUpdater({
+    updater = new EnrollmentUpdater(db as never, {
       localDataPath: "data",
       endpoint: "https://example.com/",
-      database: db as never,
       validatorSet: {} as ValidatorJson,
       chainId: "test-chain",
     });
@@ -460,10 +456,9 @@ describe("start", () => {
 
   beforeEach(() => {
     db = createMockDb();
-    updater = new EnrollmentUpdater({
+    updater = new EnrollmentUpdater(db as never, {
       localDataPath: "data",
       endpoint: "https://example.com/",
-      database: db as never,
       validatorSet: {} as ValidatorJson,
       chainId: "test-chain",
     });
