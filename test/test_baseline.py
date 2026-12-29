@@ -36,7 +36,7 @@ def sign_v2(root, bundle_generator):
 
 
 def baseline_keys(browser: Browser):
-    browser.execute("var bkeys; state.baselines.getKeys().then(k => bkeys = k);", in_extension=True)
+    browser.execute("var bkeys; webcat.database.baselines.getKeys().then(k => bkeys = k);", in_extension=True)
     sleep(0.5)
     return sorted(json.loads(browser.execute("JSON.stringify(bkeys)", in_extension=True)))
 

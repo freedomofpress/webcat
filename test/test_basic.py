@@ -192,7 +192,7 @@ def test_webcat(browser, in_frame, server, expected, logs, errors, rejections, p
     for err in rejections:
         check.is_none(err, "Expected rejection should be present in actual rejections")
 
-    browser.execute("var keys; state.origins.keys().then(k => keys = k);", in_extension=True)
+    browser.execute("var keys; webcat.database.origins.keys().then(k => keys = k);", in_extension=True)
     cache_keys = json.loads(browser.execute("JSON.stringify(keys)", in_extension=True))
     if expected == "Hello!":
         # Every request of a live page is attributable. Runs that reload on a
@@ -295,7 +295,7 @@ def test_non_enrolled_sharedworker(root, browser, server, addon_path, enrollment
     update_enrollments(browser, enrollments)
     with server.wait_for({"/Readme.md"}):
         browser.navigate(non_enrolled_url)
-    browser.execute("var keys; state.origins.keys().then(k => keys = k);", in_extension=True)
+    browser.execute("var keys; webcat.database.origins.keys().then(k => keys = k);", in_extension=True)
     cache_keys = json.loads(browser.execute("JSON.stringify(keys)", in_extension=True))
     store = "firefox-private" if incognito else "firefox-default"
     assert len(cache_keys) == 1
@@ -332,7 +332,7 @@ def test_worker_first_party_without_hooks(browser, server, addon_path, enrollmen
     url = f"{server.url(non_enrolled_dnsnames[0])}/framehost.html?url={server.url(dnsnames[0])}"
     with server.wait_for({"/workers/worker_import.js"}):
         browser.navigate(url)
-    browser.execute("var keys; state.origins.keys().then(k => keys = k);", in_extension=True)
+    browser.execute("var keys; webcat.database.origins.keys().then(k => keys = k);", in_extension=True)
     cache_keys = json.loads(browser.execute("JSON.stringify(keys)", in_extension=True))
     first_party = server.url(non_enrolled_dnsnames[0])
     store = "firefox-private" if incognito else "firefox-default"
@@ -620,7 +620,7 @@ def test_config_paths(browser, addon_path, enrollments):
     update_enrollments(browser, enrollments)
     browser.execute(
         "var results; (async () => {"
-        "  const c = state.config;"
+        "  const c = webcat.config;"
         "  const paths = [`${c.localDataPath}/list.json`, `${c.localDataPath}/block.json`, c.staticHookPath,"
         "    c.pagePaths({name: 'error'}),"
         "    ...['webcat', 'webcat-ok', 'webcat-error'].map(name => c.iconPaths({name}))];"

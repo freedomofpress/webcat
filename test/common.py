@@ -101,8 +101,8 @@ def setdiff(a: list, b: list):
 def update_enrollments(browser, enrollments):
     browser.execute(f"""
         updated = false;
-        updater.mockEnrollments({json.dumps(enrollments)});
-        updater.update().then(() => updated = true);
+        webcat.updater.mockEnrollments({json.dumps(enrollments)});
+        webcat.updater.update().then(() => updated = true);
     """, in_extension=True)
     updated = False
     while updated is not True:

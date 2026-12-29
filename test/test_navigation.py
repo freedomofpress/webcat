@@ -49,7 +49,7 @@ def test_navigation_race(browser, server, addon_path, enrollments, dnsnames, non
                 assert f"to {site1}" in line, f"request of the outgoing page's worker attributed elsewhere: {line[:300]}"
             if "Unattributable" in line:
                 stragglers += 1
-    browser.execute("var keys; state.origins.keys().then(k => keys = k);", in_extension=True)
+    browser.execute("var keys; webcat.database.origins.keys().then(k => keys = k);", in_extension=True)
     cache_keys = json.loads(browser.execute("JSON.stringify(keys)", in_extension=True))
     # Only the partitions a genuine visit creates: site1 top-level, and site1
     # under the embedder when it frames it

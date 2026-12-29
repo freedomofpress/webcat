@@ -65,18 +65,10 @@ export default {
     });
     updater.start();
 
-    if (import.meta.env.VITE_TESTING) {
-      Object.defineProperty(globalThis, "state", {
-        value: {
-          config: cfg,
-          origins: db.origins,
-          nonOrigins: db.nonOrigins,
-          baselines: db.baselines,
-        },
-      });
-      Object.defineProperty(globalThis, "updater", {
-        value: updater,
-      });
-    }
+    return {
+      config: cfg,
+      database: db,
+      updater,
+    };
   },
 };
