@@ -31,15 +31,25 @@ async function loadStored(entry) {
 async function sigsumLogsByKeyHash(logs) {
   const byHash = {};
   for (const [pubkey, url] of Object.entries(logs)) {
-    const raw = Uint8Array.fromBase64(pubkey, { alphabet: "base64url" });
+    let raw;
+    try {
+      raw = Uint8Array.fromBase64(pubkey, { alphabet: "base64url" });
+    } catch {
+      continue; // not a key, so it names no log
+    }
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
     byHash[hash.toHex()] = url;
   }
   return byHash;
 }
 
+// The value of a "key=value" line of a Sigsum proof
 const proofLine = (proof, key) =>
-  proof.match(new RegExp(`^${key}=(\\S+)`, "m"))?.[1];
+  proof
+    .split("\n")
+    .find((line) => line.startsWith(`${key}=`))
+    ?.slice(key.length + 1)
+    .trim();
 
 // Fulcio certificate extensions (OID prefix 1.3.6.1.4.1.57264.1.)
 const FULCIO = "1.3.6.1.4.1.57264.1.";
@@ -62,33 +72,22 @@ const PLATFORMS = [
   ["issuer.hello.coop", "Hellō"],
   ["kaggle.com", "Kaggle"],
 ];
-// SHA-256 of the public Sigstore Fulcio root certificates (2021 and 2022
-// roots, from sigstore/root-signing trusted_root.json). Issuer and claims are
-// shown as facts only when every CA the enrollment pins is one of these.
-const PUBLIC_SIGSTORE_ROOTS = [
-  "03a38ffb1f450100c2596d1d10b900ac4d504058006dda58199576bbeb9c73d0",
-  "3ba7b6cc4e95469d4d334b49cb257ad8537076fa84b0ca87ff4ecfe6a54680c1",
-];
-
-// Log ids (SHA-256 of the key) of the public Rekor logs, from the same file:
-// rekor.sigstore.dev (v1) and log2025-1.rekor.sigstore.dev (v2)
-const PUBLIC_REKOR_V1 = "wNI9atQGlz+VWfO6LRygH4QUfY/8W4RFwiT5i5WRgB0=";
-const PUBLIC_REKOR_LOG_IDS = [
-  PUBLIC_REKOR_V1,
-  "zxGZFVvd0FEmjR8WrFwMdcAJ9vtaY/QXf44Y1wUeP6A=",
-];
 
 async function isPublicSigstore(trustedRoot) {
-  const cas = trustedRoot?.certificateAuthorities ?? [];
-  for (const ca of cas) {
-    const root = ca.certChain?.certificates?.at(-1)?.rawBytes;
-    if (!root) return false;
-    const hash = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", Uint8Array.fromBase64(root)),
-    );
-    if (!PUBLIC_SIGSTORE_ROOTS.includes(hash.toHex())) return false;
+  try {
+    const cas = trustedRoot.certificateAuthorities;
+    if (!cas.length) return false;
+    for (const ca of cas) {
+      const root = ca.certChain.certificates.at(-1).rawBytes;
+      const hash = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", Uint8Array.fromBase64(root)),
+      );
+      if (!PUBLIC_SIGSTORE_ROOTS.includes(hash.toHex())) return false;
+    }
+    return true;
+  } catch {
+    return false; // a root that cannot be read is not the public one
   }
-  return cas.length > 0;
 }
 
 const platformName = (host) =>
@@ -114,14 +113,29 @@ function builtFrom(provenance = {}) {
 
 // What the popup shows for one verified origin: the fact rows and notes of
 // the main view, and the technical rows and link groups of the details view
+const unavailable = () => ({
+  rows: [],
+  notes: [i18n("detailsUnavailable")],
+  tech: [],
+  links: [],
+});
+
+// A record the page cannot read is shown as unavailable, never as an error
 async function describe(entry, stored) {
+  if (!stored?.enrollment) return unavailable();
+  try {
+    return await describeRecord(entry, stored);
+  } catch (e) {
+    console.error(`Cannot describe ${entry.fqdn}`, e);
+    return unavailable();
+  }
+}
+
+async function describeRecord(entry, stored) {
   const rows = [];
   const notes = [];
   const logEntries = [];
   const source = [];
-  if (!stored?.enrollment) {
-    return { rows, notes: [i18n("detailsUnavailable")], tech: [], links: [] };
-  }
   const { enrollment, signatures, provenance } = stored;
   let signedWith = "Sigsum";
   if (enrollment.type === "sigstore") {
@@ -196,14 +210,17 @@ async function describe(entry, stored) {
         : i18n("signersThreshold", required, registered),
     ]);
     const logs = await sigsumLogsByKeyHash(enrollment.logs);
-    for (const proof of Object.values(signatures ?? {})) {
+    // Only the enrolled signers' proofs were verified; other keys are ignored
+    for (const signer of enrollment.signers) {
+      const proof = signatures?.[signer];
+      if (typeof proof !== "string") continue;
       const url = logs[proofLine(proof, "log")];
-      const index = proofLine(proof, "leaf_index");
-      if (url && index) {
+      const index = Number(proofLine(proof, "leaf_index"));
+      if (url && Number.isInteger(index)) {
         logEntries.push(
           link(
-            `${url}/get-leaves/${index}/${Number(index) + 1}`,
-            `${new URL(url).hostname} #${index}`,
+            `${url}/get-leaves/${index}/${index + 1}`,
+            `${URL.parse(url)?.hostname ?? url} #${index}`,
           ),
         );
       }
