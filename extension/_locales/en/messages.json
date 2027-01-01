@@ -249,6 +249,6 @@
     "message": "This site uses its own signing setup, so WEBCAT can't confirm where the code came from."
   },
   "WEBCAT_noteDelegated": {
-    "message": "This site is not run by $1."
+    "message": "Being verified with $1's keys does not mean $1 runs this site. It ships the same signed code, possibly with its own configuration and servers."
   }
 }
