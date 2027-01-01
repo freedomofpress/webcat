@@ -108,26 +108,22 @@ const browser = {
       {
         id: 7,
         url: "https://example.org/",
-        _pageActionTitle: browser.i18n.getMessage(
-          "WEBCAT_webcatVerificationFailed",
-        ),
+        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusFailed"),
       },
       {
         id: 34,
         url: "https://example.com/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
+        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusVerifying"),
       },
       {
         id: 1,
         url: "https://webcat.tech/",
-        _pageActionTitle: browser.i18n.getMessage(
-          "WEBCAT_webcatVerificationSuccessful",
-        ),
+        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusVerified"),
       },
       {
         id: 12,
         url: "https://example.net/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_webcatNotEnrolled"),
+        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusNotCovered"),
       },
     ]),
     update: vi.fn(),
@@ -230,7 +226,7 @@ describe("WebcatUI", () => {
     await ui.showIcon(34);
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
+      title: browser.i18n.getMessage("WEBCAT_statusVerifying"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -243,7 +239,7 @@ describe("WebcatUI", () => {
     await ui.showOKIcon(34, state("example.com"));
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatVerificationSuccessful"),
+      title: browser.i18n.getMessage("WEBCAT_statusVerified"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -257,8 +253,7 @@ describe("WebcatUI", () => {
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
       title:
-        browser.i18n.getMessage("WEBCAT_webcatVerificationSuccessful") +
-        " (example.com)",
+        browser.i18n.getMessage("WEBCAT_statusVerified") + " (example.com)",
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -345,7 +340,7 @@ describe("WebcatUI", () => {
     await ui.showErrorIcon(34);
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
+      title: browser.i18n.getMessage("WEBCAT_statusFailed"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -364,8 +359,7 @@ describe("WebcatUI", () => {
     const tabs = await browser.tabs.query({});
     tabs.forEach((tab) => {
       if (
-        tab._pageActionTitle !==
-        browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")
+        tab._pageActionTitle !== browser.i18n.getMessage("WEBCAT_statusFailed")
       ) {
         tab._pageActionTitle = browser.i18n.getMessage(
           "WEBCAT_webcatNotOperational",

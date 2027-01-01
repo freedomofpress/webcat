@@ -94,7 +94,7 @@ export class WebcatUI extends BrowserChromeController {
     return this.#showState(tabId, new URLSearchParams({ state: "verifying" }), {
       name: options?.name ?? "webcat",
       title:
-        options?.title ?? browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
+        options?.title ?? browser.i18n.getMessage("WEBCAT_statusVerifying"),
       documentId: options?.documentId,
       targetDetails: options?.targetDetails,
     });
@@ -151,7 +151,7 @@ export class WebcatUI extends BrowserChromeController {
       tabId,
       "",
     );
-    let title = browser.i18n.getMessage("WEBCAT_webcatVerificationSuccessful");
+    let title = browser.i18n.getMessage("WEBCAT_statusVerified");
     if (delegation) {
       title += ` (${delegation})`;
     }
@@ -237,7 +237,7 @@ export class WebcatUI extends BrowserChromeController {
       new URLSearchParams({ state: "failed", ...error }),
       {
         name: "webcat-error",
-        title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
+        title: browser.i18n.getMessage("WEBCAT_statusFailed"),
         documentId: options?.documentId,
         targetDetails: options?.targetDetails,
       },
@@ -335,9 +335,7 @@ export class WebcatUI extends BrowserChromeController {
           const title = await browser.pageAction.getTitle({
             tabId: tab.id as number,
           });
-          if (
-            title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")
-          ) {
+          if (title !== browser.i18n.getMessage("WEBCAT_statusFailed")) {
             await this.showWarningIcon(tab.id as number);
           }
         }),
@@ -404,7 +402,7 @@ export class WebcatUI extends BrowserChromeController {
   ) {
     // If not already showing the error icon, show the warning icon
     const title = await browser.pageAction.getTitle({ tabId: event.tabId });
-    if (title !== browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")) {
+    if (title !== browser.i18n.getMessage("WEBCAT_statusFailed")) {
       await this.showWarningIcon(event.tabId, {
         documentId: event.documentId,
       });
