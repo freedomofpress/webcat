@@ -708,7 +708,14 @@ export async function verifySigstoreManifest(
   }
 
   Object.assign(provenance ?? {}, provenancePolicy.values);
-  const tlog = verifiedBundle?.verificationMaterial?.tlogEntries?.[0];
+  // The verifier ignores entries from logs outside the trusted root, so the
+  // first entry from a trusted log is one that verified
+  const trustedLogs = new Set(
+    enrollment.trusted_root.tlogs?.map((log) => log.logId.keyId),
+  );
+  const tlog = verifiedBundle?.verificationMaterial?.tlogEntries?.find(
+    (entry) => trustedLogs.has(entry.logId.keyId),
+  );
   if (provenance && tlog) {
     provenance.logIndex = tlog.logIndex;
     provenance.logId = tlog.logId.keyId;

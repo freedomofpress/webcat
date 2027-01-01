@@ -85,7 +85,9 @@ function createExtensionCert(oid: string, value: string) {
 
 function baseEnrollment(claims: Record<string, string>): SigstoreEnrollment {
   return {
-    trusted_root: "dHJ1c3Qtcm9vdA",
+    trusted_root: {
+      tlogs: [{ logId: { keyId: "log" } }],
+    } as unknown as SigstoreEnrollment["trusted_root"],
     max_age: 3600,
     claims,
   };
@@ -259,5 +261,26 @@ describe("verifySigstoreManifest claim matching", () => {
       logIndex: "42",
       logId: "log",
     });
+  });
+
+  it("records the log entry from a trusted log, not the first in the bundle", async () => {
+    const provenance: Record<string, string> = {};
+    await verifySigstoreManifest(
+      baseEnrollment({ "2.5.29.17": "^https://github.com/example/" }),
+      manifest,
+      [
+        {
+          cert: createSanCert("https://github.com/example/repo/w.yml"),
+          verificationMaterial: {
+            tlogEntries: [
+              { logIndex: "1", logId: { keyId: "unknown" } },
+              { logIndex: "42", logId: { keyId: "log" } },
+            ],
+          },
+        },
+      ] as unknown as SigstoreSignatures,
+      provenance,
+    );
+    expect(provenance).toMatchObject({ logIndex: "42", logId: "log" });
   });
 });
