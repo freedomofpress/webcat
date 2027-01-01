@@ -29,16 +29,16 @@
   "WEBCAT_errorCode": {
     "message": "Virhekoodi: $1"
   },
-  "WEBCAT_webcatVerificationSuccessful": {
+  "WEBCAT_statusVerified": {
     "message": "WEBCAT-varmennus onnistui"
   },
-  "WEBCAT_webcatVerificationFailed": {
+  "WEBCAT_statusFailed": {
     "message": "WEBCAT-varmennus epäonnistui"
   },
-  "WEBCAT_webcatIsVerifying": {
+  "WEBCAT_statusVerifying": {
     "message": "WEBCAT varmentaa tätä sivustoa"
   },
-  "WEBCAT_webcatNotEnrolled": {
+  "WEBCAT_statusNotCovered": {
     "message": "Tätä sivustoa ei ole rekisteröity WEBCATiin"
   },
   "WEBCAT_webcatPartiallyVerified": {

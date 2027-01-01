@@ -33,6 +33,9 @@ jobs:
       - name: Run Linter
         run: npm run lint:check
 
+      - name: Check the public Sigstore constants against upstream
+        run: node scripts/check-public-sigstore.mjs
+
   test:
     name: Tests
     runs-on: ubuntu-latest

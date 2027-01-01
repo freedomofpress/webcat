@@ -29,16 +29,16 @@
   "WEBCAT_errorCode": {
     "message": "Codice di errore: $1"
   },
-  "WEBCAT_webcatVerificationSuccessful": {
+  "WEBCAT_statusVerified": {
     "message": "Verifica WEBCAT riuscita"
   },
-  "WEBCAT_webcatVerificationFailed": {
+  "WEBCAT_statusFailed": {
     "message": "Verifica WEBCAT non riuscita"
   },
-  "WEBCAT_webcatIsVerifying": {
+  "WEBCAT_statusVerifying": {
     "message": "WEBCAT sta verificando questo sito"
   },
-  "WEBCAT_webcatNotEnrolled": {
+  "WEBCAT_statusNotCovered": {
     "message": "Questo sito non è registrato in WEBCAT"
   },
   "WEBCAT_webcatPartiallyVerified": {

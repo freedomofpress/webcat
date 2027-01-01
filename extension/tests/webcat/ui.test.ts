@@ -7,6 +7,7 @@ import {
   WebcatError,
   WebcatErrorCode,
 } from "../../src/webcat/interfaces/errors";
+import { RequestState } from "../../src/webcat/interfaces/requeststate";
 import { WebcatUI } from "../../src/webcat/ui";
 
 const getPermissionCallbacks = vi.fn(() => ({
@@ -107,26 +108,18 @@ const browser = {
       {
         id: 7,
         url: "https://example.org/",
-        _pageActionTitle: browser.i18n.getMessage(
-          "WEBCAT_webcatVerificationFailed",
-        ),
       },
       {
         id: 34,
         url: "https://example.com/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
       },
       {
         id: 1,
         url: "https://webcat.tech/",
-        _pageActionTitle: browser.i18n.getMessage(
-          "WEBCAT_webcatVerificationSuccessful",
-        ),
       },
       {
         id: 12,
         url: "https://example.net/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_webcatNotEnrolled"),
       },
     ]),
     update: vi.fn(),
@@ -135,13 +128,10 @@ const browser = {
     },
   },
   pageAction: {
-    getTitle: vi.fn(async (details: { tabId: number }) => {
-      const tabs = await browser.tabs.query({});
-      return tabs.find((tab) => tab.id === details.tabId)?._pageActionTitle;
-    }),
     setTitle: vi.fn(),
     setIcon: vi.fn(),
     setPopup: vi.fn(),
+    getPopup: vi.fn(async () => ""),
     show: vi.fn(),
   },
   browsingData: {
@@ -153,9 +143,19 @@ const browser = {
 };
 vi.stubGlobal("browser", browser);
 
+const state = (fqdn: string): RequestState => ({
+  fqdn,
+  isFrame: false,
+  cachePartition: {
+    firstParty: "example.com",
+    cookieStoreId: "firefox-default",
+  },
+});
+
 describe("WebcatUI", () => {
   const db = {
     listAllFQDNs: vi.fn(() => ["example.org", "example.com", "webcat.tech"]),
+    originKey: (key: string) => `db:origins:${key}`,
   };
   const store = {
     _data: {} as Record<string, unknown>,
@@ -181,6 +181,8 @@ describe("WebcatUI", () => {
   });
 
   it("shows the warning in all tabs when set, excluding ones already showing an error", async () => {
+    await ui.showErrorIcon(7);
+    vi.clearAllMocks();
     await ui.setWarning("my-warning");
     expect(browser.pageAction.setTitle).toHaveBeenCalledTimes(3);
     expect(browser.pageAction.setTitle).toHaveBeenCalledWith({
@@ -218,7 +220,7 @@ describe("WebcatUI", () => {
     await ui.showIcon(34);
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
+      title: browser.i18n.getMessage("WEBCAT_statusVerifying"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -228,10 +230,10 @@ describe("WebcatUI", () => {
   });
 
   it("shows the OK icon when requested", async () => {
-    await ui.showOKIcon(34);
+    await ui.showOKIcon(34, state("example.com"));
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatVerificationSuccessful"),
+      title: browser.i18n.getMessage("WEBCAT_statusVerified"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -241,12 +243,11 @@ describe("WebcatUI", () => {
   });
 
   it("shows delegation information with the OK icon", async () => {
-    await ui.showOKIcon(34, "example.com");
+    await ui.showOKIcon(34, state("example.com"), "example.com");
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
       title:
-        browser.i18n.getMessage("WEBCAT_webcatVerificationSuccessful") +
-        " (example.com)",
+        browser.i18n.getMessage("WEBCAT_statusVerified") + " (example.com)",
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -256,7 +257,7 @@ describe("WebcatUI", () => {
   });
 
   it("shows the partial icon on a non-enrolled site when requested", async () => {
-    await ui.showPartialIcon(12);
+    await ui.showPartialIcon(12, state("example.com"));
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 12,
       title: browser.i18n.getMessage("WEBCAT_webcatPartiallyVerified"),
@@ -268,15 +269,17 @@ describe("WebcatUI", () => {
     expect(browser.pageAction.show).toHaveBeenCalledExactlyOnceWith(12);
   });
 
-  it("does not show the partial icon on an enrolled site", async () => {
-    await ui.showPartialIcon(34);
+  it("keeps the icon of an enrolled site when a frame verifies", async () => {
+    await ui.showOKIcon(34, state("example.com"));
+    vi.clearAllMocks();
+    await ui.showPartialIcon(34, state("frame.com"));
     expect(browser.pageAction.setTitle).not.toHaveBeenCalled();
     expect(browser.pageAction.setIcon).not.toHaveBeenCalled();
-    expect(browser.pageAction.show).not.toHaveBeenCalled();
+    expect(browser.pageAction.setPopup).toHaveBeenCalledOnce();
   });
 
   it("does not attempt to show the partial icon on tab ID -1", async () => {
-    await ui.showPartialIcon(-1);
+    await ui.showPartialIcon(-1, state("example.com"));
     expect(browser.pageAction.setTitle).not.toHaveBeenCalled();
     expect(browser.pageAction.setIcon).not.toHaveBeenCalled();
     expect(browser.pageAction.show).not.toHaveBeenCalled();
@@ -300,7 +303,7 @@ describe("WebcatUI", () => {
   it("shows a warning in place of the OK icon when warnings exist", async () => {
     await ui.setWarning("my-warning");
     vi.clearAllMocks();
-    await ui.showOKIcon(34);
+    await ui.showOKIcon(34, state("example.com"));
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
       title: browser.i18n.getMessage("WEBCAT_webcatNotOperational"),
@@ -315,7 +318,7 @@ describe("WebcatUI", () => {
   it("shows a warning in place of the partial icon when warnings exist", async () => {
     await ui.setWarning("my-warning");
     vi.clearAllMocks();
-    await ui.showPartialIcon(12);
+    await ui.showPartialIcon(12, state("example.com"));
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 12,
       title: browser.i18n.getMessage("WEBCAT_webcatNotOperational"),
@@ -331,7 +334,7 @@ describe("WebcatUI", () => {
     await ui.showErrorIcon(34);
     expect(browser.pageAction.setTitle).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
-      title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
+      title: browser.i18n.getMessage("WEBCAT_statusFailed"),
     });
     expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 34,
@@ -341,24 +344,13 @@ describe("WebcatUI", () => {
   });
 
   it("clears a warning when requested", async () => {
+    await ui.showErrorIcon(7);
     await ui.setWarning("my-warning");
     await ui.setWarning("my-other-warning");
     await expect(store.namespace("warnings").getKeys()).resolves.toStrictEqual([
       "my-warning",
       "my-other-warning",
     ]);
-    const tabs = await browser.tabs.query({});
-    tabs.forEach((tab) => {
-      if (
-        tab._pageActionTitle !==
-        browser.i18n.getMessage("WEBCAT_webcatVerificationFailed")
-      ) {
-        tab._pageActionTitle = browser.i18n.getMessage(
-          "WEBCAT_webcatNotOperational",
-        );
-      }
-    });
-    browser.tabs.query.mockResolvedValue(tabs);
     vi.clearAllMocks();
 
     await ui.clearWarning("my-warning");
@@ -471,6 +463,8 @@ describe("WebcatUI", () => {
     const { permissionerror, permissionrestored } = getPermissionCallbacks();
     expect(permissionerror).not.toBeNull();
     expect(permissionrestored).not.toBeNull();
+    await ui.showErrorIcon(7);
+    vi.clearAllMocks();
     await permissionerror?.();
     expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(3);
     expect(browser.pageAction.setIcon).toHaveBeenCalledWith({
@@ -493,6 +487,120 @@ describe("WebcatUI", () => {
     expect(clearBrowserCaches).toHaveBeenCalledExactlyOnceWith(
       db.listAllFQDNs(),
     );
-    expect(browser.pageAction.setIcon).not.toHaveBeenCalled();
+    // The tabs that showed the warning are reset; the failed one is kept
+    expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(3);
+    expect(browser.pageAction.setIcon).not.toHaveBeenCalledWith({ tabId: 7 });
+  });
+});
+
+describe("WebcatUI popup", () => {
+  let ui: WebcatUI;
+  const db = { originKey: (key: string) => `db:origins:${key}` };
+  const fragment = (call = -1) =>
+    new URLSearchParams(
+      new URL(
+        browser.pageAction.setPopup.mock.calls.at(call)![0].popup,
+      ).hash.slice(1),
+    );
+  const commit = (tabId: number, documentId: string, url: string) =>
+    browser.webNavigation.onCommitted.addListener.mock.calls.at(-1)![0]({
+      frameId: 0,
+      tabId,
+      documentId,
+      url,
+      transitionQualifiers: [],
+    });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    browser.runtime.getURL.mockImplementation(
+      (path: string) => `moz-extension://webcat/${path}`,
+    );
+    ui = new WebcatUI(
+      db as unknown as Database,
+      { namespace: () => ({}) } as unknown as NamespacedKVStore,
+      { iconPaths: ({ name }) => name, pagePaths: ({ name }) => name },
+    );
+  });
+
+  it("sets a verified popup with the origin's storage key and delegation", async () => {
+    await ui.showOKIcon(1, state("example.com"), "parent.com");
+    const params = fragment();
+    expect(params.get("state")).toBe("verified");
+    expect(JSON.parse(params.get("origin") ?? "")).toEqual({
+      fqdn: "example.com",
+      key: "db:origins:example.com?cookieStoreId=firefox-default,firstParty=example.com",
+    });
+    expect(params.get("delegation")).toBe("parent.com");
+  });
+
+  it("sets a verifying popup with the default icon", async () => {
+    await ui.showIcon(1);
+    expect(fragment().get("state")).toBe("verifying");
+  });
+
+  it("sets a failed popup with the error page's code and host", async () => {
+    commit(
+      1,
+      "doc",
+      "moz-extension://webcat/error#code=ERR_WEBCAT_X&host=example.com",
+    );
+    await vi.waitFor(() =>
+      expect(browser.pageAction.setPopup).toHaveBeenCalledOnce(),
+    );
+    const params = fragment();
+    expect(params.get("state")).toBe("failed");
+    expect(params.get("code")).toBe("ERR_WEBCAT_X");
+    expect(params.get("host")).toBe("example.com");
+  });
+
+  it("lists verified frames on both not-enrolled and verified pages", async () => {
+    // A frame on a page that is not enrolled: partial icon, frames-only popup
+    await ui.showPartialIcon(1, state("frame.com"));
+    expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
+      tabId: 1,
+      path: "webcat",
+    });
+    let params = fragment();
+    expect(params.get("state")).toBe("notCovered");
+    expect(params.getAll("frame").map((f) => JSON.parse(f).fqdn)).toEqual([
+      "frame.com",
+    ]);
+
+    // The page turns out verified: its popup keeps the frame
+    await ui.showOKIcon(1, state("example.com"));
+    params = fragment();
+    expect(params.get("state")).toBe("verified");
+    expect(params.getAll("frame")).toHaveLength(1);
+
+    // The same frame verifying twice (headers, then body) is listed once
+    await ui.showPartialIcon(1, state("frame.com"));
+    expect(browser.pageAction.setPopup).toHaveBeenCalledTimes(2);
+
+    // Another frame is appended without touching the icon
+    await ui.showPartialIcon(1, state("other.com"));
+    expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(2);
+    expect(fragment().getAll("frame")).toHaveLength(2);
+  });
+
+  it("forgets a tab's popup when it navigates", async () => {
+    await ui.showOKIcon(1, state("example.com"));
+    commit(1, "doc2", "https://other.example/");
+    await ui.showPartialIcon(1, state("frame.com"));
+    const params = fragment();
+    expect(params.get("state")).toBe("notCovered");
+    expect(params.get("origin")).toBeNull();
+  });
+
+  it("ignores a late result for a document the tab has left", async () => {
+    commit(1, "doc2", "https://other.example/");
+    browser.pageAction.setPopup.mockClear();
+    await ui.showOKIcon(1, state("example.com"), undefined, {
+      documentId: "doc1",
+    });
+    expect(browser.pageAction.setPopup).not.toHaveBeenCalled();
+    await ui.showPartialIcon(1, state("frame.com"), { documentId: "doc1" });
+    expect(browser.pageAction.setPopup).not.toHaveBeenCalled();
+    await ui.showPartialIcon(1, state("frame.com"), { documentId: "doc2" });
+    expect(fragment().get("state")).toBe("notCovered");
   });
 });

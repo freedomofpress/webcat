@@ -105,10 +105,12 @@ export class BrowserChromeController {
    *
    * @param tabId The ID of the tab to display the icon in.
    * @param options
+   * @returns Whether the icon was set; false when the tab has moved on to
+   *   another document than the one targeted.
    */
   async showIcon(tabId: number, options?: IconOptions & TargetOptions) {
     if (tabId < 0) {
-      return;
+      return false;
     }
     if (options?.targetDetails && !options?.documentId) {
       const documentId =
@@ -116,13 +118,13 @@ export class BrowserChromeController {
           options.targetDetails,
         );
       if (!documentId) {
-        return;
+        return false;
       }
       options = Object.assign({ documentId }, options);
     }
     if (options?.documentId) {
       const documentId = this.navigation.getTopLevelDocumentIdForTab(tabId);
-      if (options.documentId !== documentId) return;
+      if (options.documentId !== documentId) return false;
     }
     if (options?.title) {
       browser.pageAction.setTitle({ tabId, title: options.title });
@@ -136,6 +138,7 @@ export class BrowserChromeController {
       browser.pageAction.setPopup({ tabId, popup });
     }
     await browser.pageAction.show(tabId);
+    return true;
   }
 
   /**

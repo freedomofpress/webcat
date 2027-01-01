@@ -520,11 +520,16 @@ export class ResponseValidator {
       if (!finish(blob)) return;
       const targetDocumentId = await topLevelDocumentId;
       if (details.type === "main_frame" && targetDocumentId) {
-        this.#ui.showOKIcon(details.tabId, originState.delegation, {
-          documentId: targetDocumentId,
-        });
+        this.#ui.showOKIcon(
+          details.tabId,
+          details.state,
+          originState.delegation,
+          {
+            documentId: targetDocumentId,
+          },
+        );
       } else if (details.type === "sub_frame" && targetDocumentId) {
-        this.#ui.showPartialIcon(details.tabId, {
+        this.#ui.showPartialIcon(details.tabId, details.state, {
           documentId: targetDocumentId,
         });
       }

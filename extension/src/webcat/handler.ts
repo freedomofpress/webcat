@@ -111,9 +111,12 @@ export class WebcatRequestHandler extends RequestHandler {
         if (enrollment_hash.length > 0) {
           const cacheKey = CacheKey(fqdn, cachePartition);
           const origin = await this.#db.origins.get(cacheKey);
-          this.#ui.showOKIcon(event.tabId, origin?.delegation, {
-            documentId: event.documentId,
-          });
+          this.#ui.showOKIcon(
+            event.tabId,
+            { fqdn, isFrame: false, cachePartition },
+            origin?.delegation,
+            { documentId: event.documentId },
+          );
         }
       }
     });

@@ -35,6 +35,11 @@ describe("NamespacedKVStore", () => {
     vi.clearAllMocks();
   });
 
+  it("qualifies keys through every enclosing namespace", () => {
+    const store = new NamespacedKVStore("ns").namespace("origins");
+    expect(store.qualify("foo")).toBe("ns:origins:foo");
+  });
+
   it("executes get atomically", async () => {
     mockGet.mockImplementationOnce((key) => {
       const { promise, resolve } = Promise.withResolvers();

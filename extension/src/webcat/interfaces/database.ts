@@ -21,6 +21,11 @@ export interface Database {
    */
   readonly nonOrigins: LRUSet<CacheKey<CachePartition>>;
   /**
+   * The session storage key of an origin's state, which the popup reads
+   * directly.
+   */
+  originKey(key: CacheKey<CachePartition>): string;
+  /**
    * A store for enrollment hashes; allows direct access bypassing the cache.
    */
   readonly enrollments: KVStore;

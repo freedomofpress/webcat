@@ -1,16 +1,178 @@
+body {
+  width: 360px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+/* The two views are stacked; the inactive one is translated out of the clipped
+   container, which follows the active view's height */
+#views {
+  position: relative;
+  overflow: hidden;
+  transition: height 150ms;
+}
+
+.view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1rem;
+  transition: transform 150ms cubic-bezier(0.07, 0.95, 0, 1);
+}
+
+#sub {
+  transform: translateX(100%);
+}
+
+#views.sub #main {
+  transform: translateX(-100%);
+}
+
+#views.sub #sub {
+  transform: translateX(0);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+#status-icon {
+  width: 20px;
+  height: 20px;
+}
+
+#status-glyph {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 13px;
+  text-align: center;
+}
+
+#status-glyph:empty:not(.verifying) {
+  display: none;
+}
+
+#status-glyph.ok {
+  color: #16a34a;
+}
+
+#status-glyph.failed {
+  color: #dc2626;
+}
+
+#status-glyph.verifying {
+  border-color: color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+p,
+dl {
+  margin-block: 0.5rem;
+}
+
+.note.strong {
+  color: inherit;
+  font-weight: 600;
+}
+
+dl.stacked {
+  grid-template-columns: 1fr;
+  gap: 0.25rem;
+}
+
+dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+h2 {
+  margin: 0.75rem 0 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.nav,
+.back {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: inherit;
+}
+
+.nav {
+  width: 100%;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-weight: 600;
+}
+
+.nav[hidden] {
+  display: none;
+}
+
+.nav::after {
+  content: "\203A";
+  margin-inline-start: auto;
+}
+
+.nav::after,
+.back {
+  font-size: 1.4em;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+.back {
+  padding-inline: 0.25rem;
+}
+
+.nav:hover,
+.back:hover {
+  background: none;
+  color: var(--accent);
+}
+
 .warning {
-  margin: 2px;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
   white-space: preserve-breaks;
-  background: #f8d7da;
-  border-radius: 7px;
-  border: solid 1px #dc3545;
-  color: #721c24;
-  padding: 0.5em 0.8em;
+  background: light-dark(#f8d7da, #4a1c21);
+  border-radius: 4px;
+  border: solid 1px light-dark(#dc3545, #e4606d);
+  color: light-dark(#721c24, #f8d7da);
 }
 
 .warning button {
   float: right;
-  color: #721c24;
+  color: inherit;
   margin-left: 2em;
-  min-width: 0;
 }

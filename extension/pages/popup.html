@@ -3,13 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; object-src 'none';"
     />
     <link rel="stylesheet" href="common.css" />
     <link rel="stylesheet" href="popup.css" />
+    <script src="public-sigstore.js"></script>
     <script src="popup.js"></script>
   </head>
-  <body></body>
+  <body>
+    <div id="views">
+      <section id="main" class="view">
+        <header>
+          <img id="status-icon" alt="" />
+          <h1 id="status"></h1>
+          <span id="status-glyph"></span>
+        </header>
+        <p id="summary"></p>
+        <div id="main-body"></div>
+        <button id="details" class="nav" hidden></button>
+      </section>
+      <section id="sub" class="view">
+        <header>
+          <button id="back" class="back" aria-label="Back">&lsaquo;</button>
+          <h1 data-i18n="technicalDetails"></h1>
+        </header>
+        <div id="sub-body"></div>
+      </section>
+    </div>
+  </body>
 </html>
