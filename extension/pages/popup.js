@@ -132,100 +132,12 @@ async function describe(entry, stored) {
 }
 
 async function describeRecord(entry, stored) {
-  const rows = [];
-  const notes = [];
-  const logEntries = [];
-  const source = [];
-  const { enrollment, signatures, provenance } = stored;
-  let signedWith = "Sigsum";
-  if (enrollment.type === "sigstore") {
-    // The log entry is the verified bundle's, recorded at verification time.
-    // Its log must be a public Rekor as well, since a private log can carry
-    // any logging time.
-    const entry = provenance?.logIndex
-      ? { logIndex: provenance.logIndex, logId: { keyId: provenance.logId } }
-      : undefined;
-    const logId = entry?.logId.keyId;
-    const publicLog = PUBLIC_REKOR_LOG_IDS.includes(logId);
-    const log = enrollment.trusted_root?.tlogs?.find(
-      (t) => t.logId?.keyId === logId,
-    );
-    // Only the v1 public log has a page per entry. Rekor v2 serves tiles, so
-    // entries on it and on private logs are named by log host and index.
-    if (entry && logId === PUBLIC_REKOR_V1) {
-      const href = `https://search.sigstore.dev/?logIndex=${entry.logIndex}`;
-      logEntries.push(link(href, `#${entry.logIndex}`));
-    } else if (entry && (publicLog || log)) {
-      const host = URL.parse(log?.baseUrl ?? "")?.hostname;
-      logEntries.push(el("span", `${host ?? ""} #${entry.logIndex}`.trim()));
-    }
-    if (publicLog && (await isPublicSigstore(enrollment.trusted_root))) {
-      signedWith = i18n("publicSigstore");
-      rows.push([i18n("signedWith"), "Sigstore"]);
-      const { repo, ref, workflow, identity, platform } = builtFrom(provenance);
-      if (repo) {
-        const repoUrl = URL.parse(repo);
-        // The row is text; the repository link goes under the details
-        rows.push([
-          i18n("builtFrom"),
-          repoUrl ? repoUrl.pathname.slice(1) : repo,
-        ]);
-        source.push(link(repo, i18n("repository")));
-      } else if (identity) {
-        rows.push([i18n("signedBy"), identity]);
-      }
-      if (platform) rows.push([i18n("platform"), platform]);
-      if (repo && ref) rows.push([i18n("ref"), ref]);
-      if (repo && workflow) rows.push([i18n("workflow"), workflow]);
-      const commit = provenance?.[FULCIO + "13"];
-      if (commit) {
-        source.push(
-          repo
-            ? link(`${repo}/commit/${commit}`, i18n("commit"))
-            : el("span", `${i18n("commit")} ${commit.slice(0, 12)}`),
-        );
-      }
-      const run = provenance?.[FULCIO + "21"];
-      if (run) source.push(link(run, i18n("ciRun")));
-    } else {
-      // A private instance is shown like Sigsum: the CA pinned by this site's
-      // enrollment is the bound fact, and its claims are not shown
-      signedWith = i18n("privateSigstore");
-      const ca = enrollment.trusted_root?.certificateAuthorities?.[0]?.uri;
-      rows.push([i18n("signedWith"), signedWith]);
-      rows.push([
-        i18n("signedBy"),
-        i18n("pinnedCA", URL.parse(ca ?? "")?.hostname ?? "CA"),
-      ]);
-      notes.push(i18n("notePrivate"));
-    }
-  } else if (enrollment.type === "sigsum") {
-    rows.push([i18n("signedWith"), signedWith]);
-    const registered = String(enrollment.signers.length);
-    const required = String(enrollment.threshold);
-    rows.push([
-      i18n("signedBy"),
-      provenance?.signed
-        ? i18n("signersCount", provenance.signed, registered, required)
-        : i18n("signersThreshold", required, registered),
-    ]);
-    const logs = await sigsumLogsByKeyHash(enrollment.logs);
-    // Only the enrolled signers' proofs were verified; other keys are ignored
-    for (const signer of enrollment.signers) {
-      const proof = signatures?.[signer];
-      if (typeof proof !== "string") continue;
-      const url = logs[proofLine(proof, "log")];
-      const index = Number(proofLine(proof, "leaf_index"));
-      if (url && Number.isInteger(index)) {
-        logEntries.push(
-          link(
-            `${url}/get-leaves/${index}/${index + 1}`,
-            `${URL.parse(url)?.hostname ?? url} #${index}`,
-          ),
-        );
-      }
-    }
-  }
+  const { enrollment } = stored;
+  const facts =
+    enrollment.type === "sigstore"
+      ? await describeSigstore(stored)
+      : await describeSigsum(stored);
+  const { rows, notes, logEntries, source, signedWith } = facts;
   // Both systems set the expiry to the signing time plus max_age: the
   // certificate's issue time for Sigstore, the median witness time for Sigsum
   rows.push(
@@ -243,6 +155,110 @@ async function describeRecord(entry, stored) {
     [i18n("signedWith"), signedWith],
   ];
   return { rows, notes, tech, links };
+}
+
+// The public instance shows who signed; a private one shows the pinned CA
+async function describeSigstore(stored) {
+  const rows = [];
+  const notes = [];
+  const logEntries = [];
+  const source = [];
+  const { enrollment, provenance } = stored;
+  let signedWith;
+  // The log entry is the verified bundle's, recorded at verification time.
+  // Its log must be a public Rekor as well, since a private log can carry
+  // any logging time.
+  const entry = provenance?.logIndex
+    ? { logIndex: provenance.logIndex, logId: { keyId: provenance.logId } }
+    : undefined;
+  const logId = entry?.logId.keyId;
+  const publicLog = PUBLIC_REKOR_LOG_IDS.includes(logId);
+  const log = enrollment.trusted_root?.tlogs?.find(
+    (t) => t.logId?.keyId === logId,
+  );
+  // Only the v1 public log has a page per entry. Rekor v2 serves tiles, so
+  // entries on it and on private logs are named by log host and index.
+  if (entry && logId === PUBLIC_REKOR_V1) {
+    const href = `https://search.sigstore.dev/?logIndex=${entry.logIndex}`;
+    logEntries.push(link(href, `#${entry.logIndex}`));
+  } else if (entry && (publicLog || log)) {
+    const host = URL.parse(log?.baseUrl ?? "")?.hostname;
+    logEntries.push(el("span", `${host ?? ""} #${entry.logIndex}`.trim()));
+  }
+  if (publicLog && (await isPublicSigstore(enrollment.trusted_root))) {
+    signedWith = i18n("publicSigstore");
+    rows.push([i18n("signedWith"), "Sigstore"]);
+    const { repo, ref, workflow, identity, platform } = builtFrom(provenance);
+    if (repo) {
+      const repoUrl = URL.parse(repo);
+      // The row is text; the repository link goes under the details
+      rows.push([
+        i18n("builtFrom"),
+        repoUrl ? repoUrl.pathname.slice(1) : repo,
+      ]);
+      source.push(link(repo, i18n("repository")));
+    } else if (identity) {
+      rows.push([i18n("signedBy"), identity]);
+    }
+    if (platform) rows.push([i18n("platform"), platform]);
+    if (repo && ref) rows.push([i18n("ref"), ref]);
+    if (repo && workflow) rows.push([i18n("workflow"), workflow]);
+    const commit = provenance?.[FULCIO + "13"];
+    if (commit) {
+      source.push(
+        repo
+          ? link(`${repo}/commit/${commit}`, i18n("commit"))
+          : el("span", `${i18n("commit")} ${commit.slice(0, 12)}`),
+      );
+    }
+    const run = provenance?.[FULCIO + "21"];
+    if (run) source.push(link(run, i18n("ciRun")));
+  } else {
+    // A private instance is shown like Sigsum: the CA pinned by this site's
+    // enrollment is the bound fact, and its claims are not shown
+    signedWith = i18n("privateSigstore");
+    const ca = enrollment.trusted_root?.certificateAuthorities?.[0]?.uri;
+    rows.push([i18n("signedWith"), signedWith]);
+    rows.push([
+      i18n("signedBy"),
+      i18n("pinnedCA", URL.parse(ca ?? "")?.hostname ?? "CA"),
+    ]);
+    notes.push(i18n("notePrivate"));
+  }
+  return { rows, notes, logEntries, source, signedWith };
+}
+
+async function describeSigsum(stored) {
+  const rows = [];
+  const logEntries = [];
+  const { enrollment, signatures, provenance } = stored;
+  const signedWith = "Sigsum";
+  rows.push([i18n("signedWith"), signedWith]);
+  const registered = String(enrollment.signers.length);
+  const required = String(enrollment.threshold);
+  rows.push([
+    i18n("signedBy"),
+    provenance?.signed
+      ? i18n("signersCount", provenance.signed, registered, required)
+      : i18n("signersThreshold", required, registered),
+  ]);
+  const logs = await sigsumLogsByKeyHash(enrollment.logs);
+  // Only the enrolled signers' proofs were verified; other keys are ignored
+  for (const signer of enrollment.signers) {
+    const proof = signatures?.[signer];
+    if (typeof proof !== "string") continue;
+    const url = logs[proofLine(proof, "log")];
+    const index = Number(proofLine(proof, "leaf_index"));
+    if (url && Number.isInteger(index)) {
+      logEntries.push(
+        link(
+          `${url}/get-leaves/${index}/${index + 1}`,
+          `${URL.parse(url)?.hostname ?? url} #${index}`,
+        ),
+      );
+    }
+  }
+  return { rows, notes: [], logEntries, source: [], signedWith };
 }
 
 // A label/value grid; a value is text, a node, or a list of nodes
@@ -339,9 +355,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   // The background sets the state; a popup without one is the manifest
   // default, shown on pages WEBCAT never touched
-  const state = params.has("warnings")
-    ? "warning"
-    : (params.get("state") ?? "notCovered");
+  const state = params.get("state") ?? "notCovered";
   const [icon, glyph, mark, status, summary] =
     STATES[state] ?? STATES.notCovered;
   const origin = params.get("origin");

@@ -108,22 +108,18 @@ const browser = {
       {
         id: 7,
         url: "https://example.org/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusFailed"),
       },
       {
         id: 34,
         url: "https://example.com/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusVerifying"),
       },
       {
         id: 1,
         url: "https://webcat.tech/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusVerified"),
       },
       {
         id: 12,
         url: "https://example.net/",
-        _pageActionTitle: browser.i18n.getMessage("WEBCAT_statusNotCovered"),
       },
     ]),
     update: vi.fn(),
@@ -132,10 +128,6 @@ const browser = {
     },
   },
   pageAction: {
-    getTitle: vi.fn(async (details: { tabId: number }) => {
-      const tabs = await browser.tabs.query({});
-      return tabs.find((tab) => tab.id === details.tabId)?._pageActionTitle;
-    }),
     setTitle: vi.fn(),
     setIcon: vi.fn(),
     setPopup: vi.fn(),
@@ -189,6 +181,8 @@ describe("WebcatUI", () => {
   });
 
   it("shows the warning in all tabs when set, excluding ones already showing an error", async () => {
+    await ui.showErrorIcon(7);
+    vi.clearAllMocks();
     await ui.setWarning("my-warning");
     expect(browser.pageAction.setTitle).toHaveBeenCalledTimes(3);
     expect(browser.pageAction.setTitle).toHaveBeenCalledWith({
@@ -350,23 +344,13 @@ describe("WebcatUI", () => {
   });
 
   it("clears a warning when requested", async () => {
+    await ui.showErrorIcon(7);
     await ui.setWarning("my-warning");
     await ui.setWarning("my-other-warning");
     await expect(store.namespace("warnings").getKeys()).resolves.toStrictEqual([
       "my-warning",
       "my-other-warning",
     ]);
-    const tabs = await browser.tabs.query({});
-    tabs.forEach((tab) => {
-      if (
-        tab._pageActionTitle !== browser.i18n.getMessage("WEBCAT_statusFailed")
-      ) {
-        tab._pageActionTitle = browser.i18n.getMessage(
-          "WEBCAT_webcatNotOperational",
-        );
-      }
-    });
-    browser.tabs.query.mockResolvedValue(tabs);
     vi.clearAllMocks();
 
     await ui.clearWarning("my-warning");
@@ -479,6 +463,8 @@ describe("WebcatUI", () => {
     const { permissionerror, permissionrestored } = getPermissionCallbacks();
     expect(permissionerror).not.toBeNull();
     expect(permissionrestored).not.toBeNull();
+    await ui.showErrorIcon(7);
+    vi.clearAllMocks();
     await permissionerror?.();
     expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(3);
     expect(browser.pageAction.setIcon).toHaveBeenCalledWith({
@@ -501,7 +487,9 @@ describe("WebcatUI", () => {
     expect(clearBrowserCaches).toHaveBeenCalledExactlyOnceWith(
       db.listAllFQDNs(),
     );
-    expect(browser.pageAction.setIcon).not.toHaveBeenCalled();
+    // The tabs that showed the warning are reset; the failed one is kept
+    expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(3);
+    expect(browser.pageAction.setIcon).not.toHaveBeenCalledWith({ tabId: 7 });
   });
 });
 

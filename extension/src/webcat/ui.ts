@@ -53,6 +53,8 @@ export class WebcatUI extends BrowserChromeController {
       this.#popups.delete(event.tabId);
       if (event.url.startsWith(this.getPageURL("error"))) {
         this.#onErrorPageNavigation(event);
+      } else if (this.#showWarnings) {
+        this.showWarningIcon(event.tabId, { documentId: event.documentId });
       }
     });
     browser.tabs.onRemoved.addListener((tabId) => this.#popups.delete(tabId));
@@ -75,6 +77,11 @@ export class WebcatUI extends BrowserChromeController {
       this.#popups.set(tabId, fragment);
     }
     return shown;
+  }
+
+  /** The state a tab's popup shows, if WEBCAT set one. */
+  #state(tabId: number) {
+    return this.#popups.get(tabId)?.get("state");
   }
 
   /**
@@ -111,14 +118,14 @@ export class WebcatUI extends BrowserChromeController {
     for (const key of await this.#warnings.getKeys()) {
       warnings[key] = await this.#warnings.get(key);
     }
-    return super.showIcon(tabId, {
+    const fragment = new URLSearchParams({
+      state: "warning",
+      warnings: JSON.stringify(warnings),
+    });
+    return this.#showState(tabId, fragment, {
       // We don't have a separate icon for warnings, at least for now
       name: "webcat-error",
       title: browser.i18n.getMessage("WEBCAT_webcatNotOperational"),
-      popup: {
-        name: "popup",
-        fragment: new URLSearchParams({ warnings: JSON.stringify(warnings) }),
-      },
       documentId: options?.documentId,
       targetDetails: options?.targetDetails,
     });
@@ -229,8 +236,8 @@ export class WebcatUI extends BrowserChromeController {
    */
   async showErrorIcon(
     tabId: number,
-    options?: TargetOptions,
     error?: { code: string; host: string },
+    options?: TargetOptions,
   ) {
     await this.#showState(
       tabId,
@@ -326,16 +333,11 @@ export class WebcatUI extends BrowserChromeController {
   async setWarning(id: string, ...args: unknown[]) {
     await this.#warnings.set({ [id]: args });
     if (this.#showWarnings === false) {
-      // Warnings are not yet being shown, so make sure to show them
-      this.navigation.addEventListener("navigate", this.#onNavigation);
       const tabs = await browser.tabs.query({});
       // For all tabs not already showing the error icon, show the warning icon
       await Promise.all(
         tabs.map(async (tab) => {
-          const title = await browser.pageAction.getTitle({
-            tabId: tab.id as number,
-          });
-          if (title !== browser.i18n.getMessage("WEBCAT_statusFailed")) {
+          if (this.#state(tab.id as number) !== "failed") {
             await this.showWarningIcon(tab.id as number);
           }
         }),
@@ -354,17 +356,12 @@ export class WebcatUI extends BrowserChromeController {
     const warnings = await this.#warnings.getKeys();
     if (warnings.length === 0) {
       this.#showWarnings = false;
-      this.navigation.removeEventListener("navigate", this.#onNavigation);
       const tabs = await browser.tabs.query({});
       await Promise.all(
         tabs.map(async (tab) => {
-          const title = await browser.pageAction.getTitle({
-            tabId: tab.id as number,
-          });
-          if (
-            title === browser.i18n.getMessage("WEBCAT_webcatNotOperational")
-          ) {
+          if (this.#state(tab.id as number) === "warning") {
             await this.resetIcon(tab.id as number);
+            this.#popups.delete(tab.id as number);
           }
         }),
       );
@@ -388,24 +385,8 @@ export class WebcatUI extends BrowserChromeController {
     );
     await this.showErrorIcon(
       event.tabId,
+      { code: code ?? "UNKNOWN", host: host ?? "" },
       { documentId: event.documentId },
-      {
-        code: code ?? "UNKNOWN",
-        host: host ?? "",
-      },
     );
   }
-
-  readonly #onNavigation = async function (
-    this: WebcatUI,
-    event: NavigationEvent,
-  ) {
-    // If not already showing the error icon, show the warning icon
-    const title = await browser.pageAction.getTitle({ tabId: event.tabId });
-    if (title !== browser.i18n.getMessage("WEBCAT_statusFailed")) {
-      await this.showWarningIcon(event.tabId, {
-        documentId: event.documentId,
-      });
-    }
-  }.bind(this);
 }
