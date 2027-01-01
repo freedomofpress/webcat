@@ -24,7 +24,7 @@
     "message": "File: $1"
   },
   "WEBCAT_errorCode": {
-    "message": "Error code: $1"
+    "message": "Error code"
   },
   "WEBCAT_webcatVerificationSuccessful": {
     "message": "WEBCAT verification successful"
@@ -53,9 +53,6 @@
   "WEBCAT_logEntry": {
     "message": "Log entry"
   },
-  "WEBCAT_signersThreshold": {
-    "message": "at least $1 of $2 registered keys"
-  },
   "WEBCAT_detailsUnavailable": {
     "message": "Details unavailable"
   },
@@ -67,9 +64,6 @@
   },
   "WEBCAT_enrollment": {
     "message": "Enrollment"
-  },
-  "WEBCAT_explorer": {
-    "message": "Explorer"
   },
   "WEBCAT_builtFrom": {
     "message": "Built from"
@@ -98,32 +92,8 @@
   "WEBCAT_privateSigstore": {
     "message": "Sigstore, private instance"
   },
-  "WEBCAT_pinnedCA": {
-    "message": "$1, the certificate authority pinned by this site"
-  },
-  "WEBCAT_signersCount": {
-    "message": "$1 of $2 registered keys, $3 required"
-  },
-  "WEBCAT_witnessedBy": {
-    "message": "$1, witnessed by $2"
-  },
-  "WEBCAT_error": {
-    "message": "Error"
-  },
-  "WEBCAT_details": {
-    "message": "Details"
-  },
-  "WEBCAT_unavailable": {
-    "message": "unavailable"
-  },
   "WEBCAT_version": {
     "message": "Version"
-  },
-  "WEBCAT_delegation": {
-    "message": "Delegation"
-  },
-  "WEBCAT_embedded": {
-    "message": "Embedded"
   },
   "WEBCAT_signedOn": {
     "message": "Signed on"
@@ -138,13 +108,14 @@
     "message": "Not covered by WEBCAT"
   },
   "WEBCAT_statusVerifying": {
-    "message": "Verifying…"
+    "message": "Verifying"
   },
   "WEBCAT_statusFailed": {
     "message": "Verification failed"
   },
   "WEBCAT_advanced": {
     "message": "Advanced"
+  },
   "WEBCAT_schemaDeprecatedTitle": {
     "message": "This site needs to be updated"
   },
@@ -234,5 +205,68 @@
   },
   "WEBCAT_browserUnsupportedWhatYouCanDo": {
     "message": "WEBCAT needs a feature this browser does not offer. Update Firefox to the latest version and reload the page. If you are already up to date, site isolation may have been turned off in your browser settings. If the problem persists, open an issue in the $1."
+  },
+  "WEBCAT_signersThreshold": {
+    "message": "at least $1/$2 keys"
+  },
+  "WEBCAT_signersCount": {
+    "message": "$1/$2 keys, $3 required"
+  },
+  "WEBCAT_pinnedCA": {
+    "message": "$1, pinned by this site"
+  },
+  "WEBCAT_publicSigstore": {
+    "message": "Sigstore, public instance"
+  },
+  "WEBCAT_explorer": {
+    "message": "WEBCAT explorer"
+  },
+  "WEBCAT_records": {
+    "message": "Records"
+  },
+  "WEBCAT_source": {
+    "message": "Source"
+  },
+  "WEBCAT_youreOn": {
+    "message": "You're on"
+  },
+  "WEBCAT_codeFrom": {
+    "message": "Code from"
+  },
+  "WEBCAT_technicalDetails": {
+    "message": "Technical details"
+  },
+  "WEBCAT_embeddedPartOne": {
+    "message": "1 embedded part uses WEBCAT"
+  },
+  "WEBCAT_embeddedParts": {
+    "message": "$1 embedded parts use WEBCAT"
+  },
+  "WEBCAT_summaryVerified": {
+    "message": "This page runs only code signed by this site's enrolled signers and recorded in a transparency log."
+  },
+  "WEBCAT_summaryDelegated": {
+    "message": "This page runs only code signed by the signers $1 enrolled, and recorded in a transparency log."
+  },
+  "WEBCAT_summaryVerifying": {
+    "message": "WEBCAT is checking this page's code against what the site enrolled."
+  },
+  "WEBCAT_summaryFailed": {
+    "message": "WEBCAT couldn't verify this site's code."
+  },
+  "WEBCAT_summaryNotCovered": {
+    "message": "This site isn't enrolled, so WEBCAT can't say anything about this page as a whole."
+  },
+  "WEBCAT_failedAdvice": {
+    "message": "Try again later. If it keeps happening, contact the site another way."
+  },
+  "WEBCAT_noteVerified": {
+    "message": "Verified doesn't mean the code is safe, the site is honest, or that anyone knows who holds the signing keys."
+  },
+  "WEBCAT_notePrivate": {
+    "message": "This site uses its own signing setup, so WEBCAT can't confirm where the code came from."
+  },
+  "WEBCAT_noteDelegated": {
+    "message": "This site is not run by $1."
   }
 }

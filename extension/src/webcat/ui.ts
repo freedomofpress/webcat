@@ -8,7 +8,6 @@ import { NamespacedKVStore } from "../browser/kvstore";
 import { NavigationEvent } from "../browser/navigation";
 import permissions from "../browser/permissions";
 import { RequestDetails } from "../browser/requests";
-import { Mutex } from "../browser/sync";
 import { CacheKey } from "./cache";
 import { Database } from "./interfaces/database";
 import { WebcatError, WebcatErrorCode } from "./interfaces/errors";
@@ -25,8 +24,9 @@ export class WebcatUI extends BrowserChromeController {
   readonly #warnings: NamespacedKVStore;
 
   #showWarnings = false;
-  // Serializes read-modify-write of the per-tab popup URL (frames)
-  readonly #popupLock = new Mutex();
+  // What each tab's popup shows: the state, the verified origin and the
+  // verified sub-frames as they arrive. Cleared when the tab navigates.
+  readonly #popups = new Map<number, URLSearchParams>();
 
   /**
    * @param db The database to load enrollments from.
@@ -50,10 +50,31 @@ export class WebcatUI extends BrowserChromeController {
       this.#onPermissionsChanged.bind(this),
     );
     this.navigation.addEventListener("navigate", (event) => {
+      this.#popups.delete(event.tabId);
       if (event.url.startsWith(this.getPageURL("error"))) {
-        this.#onErrorPageNavigation(event.tabId, event.documentId);
+        this.#onErrorPageNavigation(event);
       }
     });
+    browser.tabs.onRemoved.addListener((tabId) => this.#popups.delete(tabId));
+  }
+
+  /**
+   * Sets a tab's icon and popup together, and remembers the popup if the tab
+   * is still on the targeted document.
+   */
+  async #showState(
+    tabId: number,
+    fragment: URLSearchParams,
+    options: IconOptions & TargetOptions,
+  ) {
+    const shown = await super.showIcon(tabId, {
+      ...options,
+      popup: { name: "popup", fragment },
+    });
+    if (shown) {
+      this.#popups.set(tabId, fragment);
+    }
+    return shown;
   }
 
   /**
@@ -65,17 +86,15 @@ export class WebcatUI extends BrowserChromeController {
    */
   async showIcon(tabId: number, options?: IconOptions & TargetOptions) {
     if (this.#showWarnings) {
-      await this.showWarningIcon(tabId, {
+      return this.showWarningIcon(tabId, {
         documentId: options?.documentId,
         targetDetails: options?.targetDetails,
       });
-      return;
     }
-    await super.showIcon(tabId, {
+    return this.#showState(tabId, new URLSearchParams({ state: "verifying" }), {
       name: options?.name ?? "webcat",
       title:
         options?.title ?? browser.i18n.getMessage("WEBCAT_webcatIsVerifying"),
-      popup: options?.popup,
       documentId: options?.documentId,
       targetDetails: options?.targetDetails,
     });
@@ -92,7 +111,7 @@ export class WebcatUI extends BrowserChromeController {
     for (const key of await this.#warnings.getKeys()) {
       warnings[key] = await this.#warnings.get(key);
     }
-    await super.showIcon(tabId, {
+    return super.showIcon(tabId, {
       // We don't have a separate icon for warnings, at least for now
       name: "webcat-error",
       title: browser.i18n.getMessage("WEBCAT_webcatNotOperational"),
@@ -136,16 +155,21 @@ export class WebcatUI extends BrowserChromeController {
     if (delegation) {
       title += ` (${delegation})`;
     }
-    // The popup reads the verified origin from storage; only identifiers go
-    // in the URL. Verified sub-frames are appended by showPartialIcon.
-    const fragment = new URLSearchParams({ origin: this.#popupEntry(state) });
+    // The popup reads the verified origin from storage; only its key goes in
+    // the URL. Frames verified before the page finished are kept.
+    const fragment = new URLSearchParams({
+      state: "verified",
+      origin: this.#popupEntry(state),
+    });
     if (delegation) {
       fragment.set("delegation", delegation);
     }
-    await super.showIcon(tabId, {
+    for (const frame of this.#popups.get(tabId)?.getAll("frame") ?? []) {
+      fragment.append("frame", frame);
+    }
+    await this.#showState(tabId, fragment, {
       name: "webcat-ok",
       title,
-      popup: { name: "popup", fragment },
       documentId: options?.documentId,
       targetDetails: options?.targetDetails,
     });
@@ -154,7 +178,7 @@ export class WebcatUI extends BrowserChromeController {
   #popupEntry(state: RequestState) {
     return JSON.stringify({
       fqdn: state.fqdn,
-      key: CacheKey(state.fqdn, state.cachePartition),
+      key: this.#db.originKey(CacheKey(state.fqdn, state.cachePartition)),
     });
   }
 
@@ -178,32 +202,24 @@ export class WebcatUI extends BrowserChromeController {
       await this.showWarningIcon(tabId, options);
       return;
     }
-    using _lock = await this.#popupLock.acquire();
-    const title = await browser.pageAction.getTitle({ tabId });
-    const popup = await browser.pageAction.getPopup({ tabId });
-    if (title === browser.i18n.getMessage("WEBCAT_webcatNotEnrolled")) {
-      await super.showIcon(tabId, {
-        name: "webcat",
-        title: browser.i18n.getMessage("WEBCAT_webcatPartiallyVerified"),
-        popup: {
-          name: "popup",
-          fragment: new URLSearchParams({ frame: this.#popupEntry(state) }),
-        },
-        documentId: options?.documentId,
-        targetDetails: options?.targetDetails,
-      });
-    } else if (popup.startsWith(this.getPageURL("popup"))) {
-      const url = new URL(popup);
-      const fragment = new URLSearchParams(url.hash.slice(1));
-      const entry = this.#popupEntry(state);
-      // The same frame arrives once at headers time and again after the body
-      if (fragment.getAll("frame").includes(entry)) {
-        return;
-      }
-      fragment.append("frame", entry);
-      url.hash = fragment.toString();
-      browser.pageAction.setPopup({ tabId, popup: url.href });
+    const current = this.#popups.get(tabId);
+    const fragment = new URLSearchParams(current ?? { state: "notCovered" });
+    const entry = this.#popupEntry(state);
+    // The same frame verifies once at headers time and again after the body
+    if (fragment.getAll("frame").includes(entry)) {
+      return;
     }
+    fragment.append("frame", entry);
+    // Only a page that is not enrolled changes icon; the others keep theirs
+    const partial = !current;
+    await this.#showState(tabId, fragment, {
+      name: partial ? "webcat" : undefined,
+      title: partial
+        ? browser.i18n.getMessage("WEBCAT_webcatPartiallyVerified")
+        : undefined,
+      documentId: options?.documentId,
+      targetDetails: options?.targetDetails,
+    });
   }
 
   /**
@@ -211,13 +227,21 @@ export class WebcatUI extends BrowserChromeController {
    *
    * @param tabId The ID of the tab to display the icon in.
    */
-  async showErrorIcon(tabId: number, options?: TargetOptions) {
-    await super.showIcon(tabId, {
-      name: "webcat-error",
-      title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
-      documentId: options?.documentId,
-      targetDetails: options?.targetDetails,
-    });
+  async showErrorIcon(
+    tabId: number,
+    options?: TargetOptions,
+    error?: { code: string; host: string },
+  ) {
+    await this.#showState(
+      tabId,
+      new URLSearchParams({ state: "failed", ...error }),
+      {
+        name: "webcat-error",
+        title: browser.i18n.getMessage("WEBCAT_webcatVerificationFailed"),
+        documentId: options?.documentId,
+        targetDetails: options?.targetDetails,
+      },
+    );
   }
 
   /**
@@ -359,8 +383,19 @@ export class WebcatUI extends BrowserChromeController {
     }
   }
 
-  async #onErrorPageNavigation(tabId: number, documentId: string) {
-    await this.showErrorIcon(tabId, { documentId });
+  async #onErrorPageNavigation(event: NavigationEvent) {
+    // The error page carries its code and host in its fragment
+    const { code, host } = Object.fromEntries(
+      new URLSearchParams(new URL(event.url).hash.slice(1)),
+    );
+    await this.showErrorIcon(
+      event.tabId,
+      { documentId: event.documentId },
+      {
+        code: code ?? "UNKNOWN",
+        host: host ?? "",
+      },
+    );
   }
 
   readonly #onNavigation = async function (

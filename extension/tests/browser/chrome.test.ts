@@ -62,7 +62,7 @@ describe("BrowserChromeController", () => {
   });
 
   it("shows the default page action icon", async () => {
-    await expect(bcc.showIcon(345)).resolves.toBeUndefined();
+    await expect(bcc.showIcon(345)).resolves.toBe(true);
     expect(mockSetIcon).not.toHaveBeenCalled();
     expect(mockSetTitle).not.toHaveBeenCalled();
     expect(mockSetPopup).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ describe("BrowserChromeController", () => {
         title: "Warning!",
         popup: { name: "popup" },
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     expect(mockSetIcon).toHaveBeenCalledExactlyOnceWith({
       tabId: 123,
       path: "icons/warning.png",
@@ -97,7 +97,7 @@ describe("BrowserChromeController", () => {
   it("doesn't throw when setting the icon for an invalid tabId", async () => {
     await expect(
       bcc.showIcon(-1, { name: "warning", title: "Warning!" }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     expect(mockSetIcon).not.toHaveBeenCalled();
     expect(mockSetTitle).not.toHaveBeenCalled();
     expect(mockShow).not.toHaveBeenCalled();

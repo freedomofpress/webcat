@@ -89,9 +89,14 @@ export class NamespacedKVStore implements KVStore {
     this.#store = store;
   }
 
+  /** The key as stored, with the namespace prefix. */
+  qualify(key: string) {
+    return `${this.#namespace}:${key}`;
+  }
+
   async get(key: string, area: "local" | "session" = "local") {
     using _lock = await this.#mutex.acquire();
-    const namespacedKey = `${this.#namespace}:${key}`;
+    const namespacedKey = this.qualify(key);
     return await this.#store.get(namespacedKey, area);
   }
 

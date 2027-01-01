@@ -1,6 +1,8 @@
 :root {
   color-scheme: light dark;
   --accent: light-dark(#764edd, #b89cff);
+  --deemphasized: color-mix(in srgb, currentColor 65%, transparent);
+  --border: color-mix(in srgb, currentColor 15%, transparent);
   background-color: light-dark(#f9f9fb, #15141a);
   color: light-dark(#15141a, #fbfbfe);
   font: 15px/1.5 system-ui;
@@ -36,4 +38,32 @@ button.primary {
 
 button.primary:hover {
   background-color: light-dark(#5939a8, #d4c1ff);
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0.75rem 0;
+}
+
+.note,
+dt {
+  color: var(--deemphasized);
+}
+
+/* Label and value rows */
+dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  margin: 0.75rem 0;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+dd a {
+  display: block;
 }

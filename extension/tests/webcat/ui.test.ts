@@ -167,6 +167,7 @@ const state = (fqdn: string): RequestState => ({
 describe("WebcatUI", () => {
   const db = {
     listAllFQDNs: vi.fn(() => ["example.org", "example.com", "webcat.tech"]),
+    originKey: (key: string) => `db:origins:${key}`,
   };
   const store = {
     _data: {} as Record<string, unknown>,
@@ -279,11 +280,13 @@ describe("WebcatUI", () => {
     expect(browser.pageAction.show).toHaveBeenCalledExactlyOnceWith(12);
   });
 
-  it("does not show the partial icon on an enrolled site", async () => {
-    await ui.showPartialIcon(34, state("example.com"));
+  it("keeps the icon of an enrolled site when a frame verifies", async () => {
+    await ui.showOKIcon(34, state("example.com"));
+    vi.clearAllMocks();
+    await ui.showPartialIcon(34, state("frame.com"));
     expect(browser.pageAction.setTitle).not.toHaveBeenCalled();
     expect(browser.pageAction.setIcon).not.toHaveBeenCalled();
-    expect(browser.pageAction.show).not.toHaveBeenCalled();
+    expect(browser.pageAction.setPopup).toHaveBeenCalledOnce();
   });
 
   it("does not attempt to show the partial icon on tab ID -1", async () => {
@@ -510,57 +513,112 @@ describe("WebcatUI", () => {
 
 describe("WebcatUI popup", () => {
   let ui: WebcatUI;
+  const db = { originKey: (key: string) => `db:origins:${key}` };
+  const fragment = (call = -1) =>
+    new URLSearchParams(
+      new URL(
+        browser.pageAction.setPopup.mock.calls.at(call)![0].popup,
+      ).hash.slice(1),
+    );
+  const commit = (tabId: number, documentId: string, url: string) =>
+    browser.webNavigation.onCommitted.addListener.mock.calls.at(-1)![0]({
+      frameId: 0,
+      tabId,
+      documentId,
+      url,
+      transitionQualifiers: [],
+    });
   beforeEach(() => {
     vi.resetAllMocks();
+    browser.runtime.getURL.mockImplementation(
+      (path: string) => `moz-extension://webcat/${path}`,
+    );
     ui = new WebcatUI(
-      {} as Database,
+      db as unknown as Database,
       { namespace: () => ({}) } as unknown as NamespacedKVStore,
       { iconPaths: ({ name }) => name, pagePaths: ({ name }) => name },
     );
   });
 
-  it("sets a popup with the origin entry and delegation", async () => {
+  it("sets a verified popup with the origin's storage key and delegation", async () => {
     await ui.showOKIcon(1, state("example.com"), "parent.com");
-    const popup = new URL(browser.pageAction.setPopup.mock.calls[0][0].popup);
-    const params = new URLSearchParams(popup.hash.slice(1));
+    const params = fragment();
+    expect(params.get("state")).toBe("verified");
     expect(JSON.parse(params.get("origin") ?? "")).toEqual({
       fqdn: "example.com",
-      key: "example.com?cookieStoreId=firefox-default,firstParty=example.com",
+      key: "db:origins:example.com?cookieStoreId=firefox-default,firstParty=example.com",
     });
     expect(params.get("delegation")).toBe("parent.com");
   });
 
-  it("appends verified frames to an existing OK popup", async () => {
-    browser.pageAction.getTitle.mockResolvedValue("WEBCAT_webcatVerifying");
-    browser.pageAction.getPopup.mockResolvedValueOnce("");
-    await ui.showPartialIcon(1, state("frame.com"));
-    expect(browser.pageAction.setPopup).not.toHaveBeenCalled();
+  it("sets a verifying popup with the default icon", async () => {
+    await ui.showIcon(1);
+    expect(fragment().get("state")).toBe("verifying");
+  });
 
-    await ui.showOKIcon(1, state("example.com"));
-    browser.pageAction.getPopup.mockResolvedValueOnce(
-      browser.pageAction.setPopup.mock.calls[0][0].popup,
+  it("sets a failed popup with the error page's code and host", async () => {
+    commit(
+      1,
+      "doc",
+      "moz-extension://webcat/error#code=ERR_WEBCAT_X&host=example.com",
     );
+    await vi.waitFor(() =>
+      expect(browser.pageAction.setPopup).toHaveBeenCalledOnce(),
+    );
+    const params = fragment();
+    expect(params.get("state")).toBe("failed");
+    expect(params.get("code")).toBe("ERR_WEBCAT_X");
+    expect(params.get("host")).toBe("example.com");
+  });
+
+  it("lists verified frames on both not-enrolled and verified pages", async () => {
+    // A frame on a page that is not enrolled: partial icon, frames-only popup
     await ui.showPartialIcon(1, state("frame.com"));
-    const popup = new URL(browser.pageAction.setPopup.mock.calls[1][0].popup);
-    const params = new URLSearchParams(popup.hash.slice(1));
-    expect(JSON.parse(params.get("origin") ?? "").fqdn).toBe("example.com");
+    expect(browser.pageAction.setIcon).toHaveBeenCalledExactlyOnceWith({
+      tabId: 1,
+      path: "webcat",
+    });
+    let params = fragment();
+    expect(params.get("state")).toBe("notCovered");
     expect(params.getAll("frame").map((f) => JSON.parse(f).fqdn)).toEqual([
       "frame.com",
     ]);
 
+    // The page turns out verified: its popup keeps the frame
+    await ui.showOKIcon(1, state("example.com"));
+    params = fragment();
+    expect(params.get("state")).toBe("verified");
+    expect(params.getAll("frame")).toHaveLength(1);
+
     // The same frame verifying twice (headers, then body) is listed once
-    browser.pageAction.getPopup.mockResolvedValueOnce(popup.href);
     await ui.showPartialIcon(1, state("frame.com"));
     expect(browser.pageAction.setPopup).toHaveBeenCalledTimes(2);
+
+    // Another frame is appended without touching the icon
+    await ui.showPartialIcon(1, state("other.com"));
+    expect(browser.pageAction.setIcon).toHaveBeenCalledTimes(2);
+    expect(fragment().getAll("frame")).toHaveLength(2);
   });
 
-  it("marks a not-enrolled tab partial with a frames-only popup", async () => {
-    browser.pageAction.getTitle.mockResolvedValue("WEBCAT_webcatNotEnrolled");
-    browser.pageAction.getPopup.mockResolvedValueOnce("");
+  it("forgets a tab's popup when it navigates", async () => {
+    await ui.showOKIcon(1, state("example.com"));
+    commit(1, "doc2", "https://other.example/");
     await ui.showPartialIcon(1, state("frame.com"));
-    const popup = new URL(browser.pageAction.setPopup.mock.calls[0][0].popup);
-    const params = new URLSearchParams(popup.hash.slice(1));
+    const params = fragment();
+    expect(params.get("state")).toBe("notCovered");
     expect(params.get("origin")).toBeNull();
-    expect(params.getAll("frame")).toHaveLength(1);
+  });
+
+  it("ignores a late result for a document the tab has left", async () => {
+    commit(1, "doc2", "https://other.example/");
+    browser.pageAction.setPopup.mockClear();
+    await ui.showOKIcon(1, state("example.com"), undefined, {
+      documentId: "doc1",
+    });
+    expect(browser.pageAction.setPopup).not.toHaveBeenCalled();
+    await ui.showPartialIcon(1, state("frame.com"), { documentId: "doc1" });
+    expect(browser.pageAction.setPopup).not.toHaveBeenCalled();
+    await ui.showPartialIcon(1, state("frame.com"), { documentId: "doc2" });
+    expect(fragment().get("state")).toBe("notCovered");
   });
 });

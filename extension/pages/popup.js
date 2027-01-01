@@ -1,35 +1,5 @@
 const i18n = (key, ...subs) => browser.i18n.getMessage("WEBCAT_" + key, subs);
 
-const renderers = {
-  permissions: {
-    message(missing) {
-      return i18n("missingPermissions", Array.from(missing).join("\n"));
-    },
-    button(missing) {
-      const b = document.createElement("button");
-      b.textContent = i18n("fix");
-      b.addEventListener("click", () => {
-        const [permissions, origins] = [[], []];
-        for (const permission of missing) {
-          if (permission.includes("://") || permission === "<all_urls>") {
-            origins.push(permission);
-          } else {
-            permissions.push(permission);
-          }
-        }
-        try {
-          browser.permissions.request({ permissions, origins });
-          window.close();
-        } catch {
-          // TODO: browser.permissions.request may throw. Fall back to opening
-          // a documentation page with guidance on resolving the issue manually
-        }
-      });
-      return b;
-    },
-  },
-};
-
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
   if (text !== undefined) e.textContent = text;
@@ -51,15 +21,10 @@ function link(href, text = href) {
 }
 
 const EXPLORER = "https://explore.webcat.tech/";
-// Served by the background; see WebcatUI.JSON_ORIGIN
-const JSON_ORIGIN = "https://json.webcat.invalid";
 
-// Origins are stored under "<namespace>:origins:<key>"; the suffix finds the
-// entry without knowing the namespace.
+// The background put the origin's storage key in the popup URL
 async function loadStored(entry) {
-  const all = await browser.storage.session.get(null);
-  const suffix = ":origins:" + entry.key;
-  return Object.entries(all).find(([k]) => k.endsWith(suffix))?.[1];
+  return (await browser.storage.session.get(entry.key))[entry.key];
 }
 
 // Sigsum enrollments key logs by public key; proofs name them by key hash
@@ -105,9 +70,11 @@ const PUBLIC_SIGSTORE_ROOTS = [
   "3ba7b6cc4e95469d4d334b49cb257ad8537076fa84b0ca87ff4ecfe6a54680c1",
 ];
 
-// Log ids (SHA-256 of the key) of the public Rekor logs, from the same file
+// Log ids (SHA-256 of the key) of the public Rekor logs, from the same file:
+// rekor.sigstore.dev (v1) and log2025-1.rekor.sigstore.dev (v2)
+const PUBLIC_REKOR_V1 = "wNI9atQGlz+VWfO6LRygH4QUfY/8W4RFwiT5i5WRgB0=";
 const PUBLIC_REKOR_LOG_IDS = [
-  "wNI9atQGlz+VWfO6LRygH4QUfY/8W4RFwiT5i5WRgB0=",
+  PUBLIC_REKOR_V1,
   "zxGZFVvd0FEmjR8WrFwMdcAJ9vtaY/QXf44Y1wUeP6A=",
 ];
 
@@ -164,11 +131,18 @@ function builtFrom(claims) {
   };
 }
 
-// Returns [rows, links]: rows for the visible list, log links for Advanced.
-async function proofRows(stored) {
-  const { enrollment, signatures, provenance } = stored;
+// What the popup shows for one verified origin: the fact rows and notes of
+// the main view, and the technical rows and link groups of the details view
+async function describe(entry, stored) {
   const rows = [];
-  const links = [];
+  const notes = [];
+  const logEntries = [];
+  const source = [];
+  if (!stored?.enrollment) {
+    return { rows, notes: [i18n("detailsUnavailable")], tech: [], links: [] };
+  }
+  const { enrollment, signatures, provenance } = stored;
+  let signedWith = "Sigsum";
   if (enrollment.type === "sigstore") {
     // The log entry is the verified bundle's, recorded at verification time.
     // Its log must be a public Rekor as well, since a private log can carry
@@ -181,168 +155,167 @@ async function proofRows(stored) {
     const log = enrollment.trusted_root?.tlogs?.find(
       (t) => t.logId?.keyId === logId,
     );
-    if (entry && (publicLog || log)) {
-      const href = publicLog
-        ? `https://search.sigstore.dev/?logIndex=${entry.logIndex}`
-        : `${log.baseUrl}/api/v1/log/entries?logIndex=${entry.logIndex}`;
-      links.push(link(href, `${i18n("logEntry")} #${entry.logIndex}`));
+    // Only the v1 public log has a page per entry. Rekor v2 serves tiles, so
+    // entries on it and on private logs are named by log host and index.
+    if (entry && logId === PUBLIC_REKOR_V1) {
+      const href = `https://search.sigstore.dev/?logIndex=${entry.logIndex}`;
+      logEntries.push(link(href, `#${entry.logIndex}`));
+    } else if (entry && (publicLog || log)) {
+      const host = URL.parse(log?.baseUrl ?? "")?.hostname;
+      logEntries.push(el("span", `${host ?? ""} #${entry.logIndex}`.trim()));
     }
     if (publicLog && (await isPublicSigstore(enrollment.trusted_root))) {
-      rows.push([i18n("signedWith"), el("span", "Sigstore")]);
+      signedWith = i18n("publicSigstore");
+      rows.push([i18n("signedWith"), "Sigstore"]);
       // Certificate values beat the pinned claims: they are what was signed
       const facts = { ...enrollment.claims, ...provenance };
       const { repo, ref, workflow, identity, platform } = builtFrom(facts);
-      if (platform) rows.push([i18n("platform"), el("span", platform)]);
       if (repo) {
         const repoUrl = URL.parse(repo);
-        // The row is text; the repository link goes under Advanced
+        // The row is text; the repository link goes under the details
         rows.push([
           i18n("builtFrom"),
-          el("span", repoUrl ? repoUrl.pathname.slice(1) : repo),
+          repoUrl ? repoUrl.pathname.slice(1) : repo,
         ]);
-        links.push(link(repo, i18n("repository")));
-        if (ref) rows.push([i18n("ref"), el("span", ref)]);
-        if (workflow) rows.push([i18n("workflow"), el("span", workflow)]);
+        source.push(link(repo, i18n("repository")));
       } else if (identity) {
-        rows.push([i18n("signedBy"), el("span", identity)]);
+        rows.push([i18n("signedBy"), identity]);
       }
-      const run = provenance?.[FULCIO + "21"];
-      if (run) {
-        links.push(link(run, i18n("ciRun")));
-      }
+      if (platform) rows.push([i18n("platform"), platform]);
+      if (repo && ref) rows.push([i18n("ref"), ref]);
+      if (repo && workflow) rows.push([i18n("workflow"), workflow]);
       const commit = provenance?.[FULCIO + "13"];
       if (commit) {
-        const short = `${i18n("commit")} ${commit.slice(0, 12)}`;
-        links.push(
-          repo ? link(`${repo}/commit/${commit}`, short) : el("span", short),
+        source.push(
+          repo
+            ? link(`${repo}/commit/${commit}`, i18n("commit"))
+            : el("span", `${i18n("commit")} ${commit.slice(0, 12)}`),
         );
       }
+      const run = provenance?.[FULCIO + "21"];
+      if (run) source.push(link(run, i18n("ciRun")));
     } else {
       // A private instance is shown like Sigsum: the CA pinned by this site's
-      // enrollment is the bound fact
+      // enrollment is the bound fact, and its claims are not shown
+      signedWith = i18n("privateSigstore");
       const ca = enrollment.trusted_root?.certificateAuthorities?.[0]?.uri;
-      rows.push([i18n("signedWith"), el("span", i18n("privateSigstore"))]);
+      rows.push([i18n("signedWith"), signedWith]);
       rows.push([
         i18n("signedBy"),
-        el("span", i18n("pinnedCA", URL.parse(ca ?? "")?.hostname ?? "CA")),
+        i18n("pinnedCA", URL.parse(ca ?? "")?.hostname ?? "CA"),
       ]);
+      notes.push(i18n("notePrivate"));
     }
   } else if (enrollment.type === "sigsum") {
-    rows.push([i18n("signedWith"), el("span", "Sigsum")]);
+    rows.push([i18n("signedWith"), signedWith]);
     const registered = String(enrollment.signers.length);
     const required = String(enrollment.threshold);
     rows.push([
       i18n("signedBy"),
-      el(
-        "span",
-        provenance?.signed
-          ? i18n("signersCount", provenance.signed, registered, required)
-          : i18n("signersThreshold", required, registered),
-      ),
+      provenance?.signed
+        ? i18n("signersCount", provenance.signed, registered, required)
+        : i18n("signersThreshold", required, registered),
     ]);
     const logs = await sigsumLogsByKeyHash(enrollment.logs);
     for (const proof of Object.values(signatures ?? {})) {
       const url = logs[proofLine(proof, "log")];
       const index = proofLine(proof, "leaf_index");
       if (url && index) {
-        links.push(
+        logEntries.push(
           link(
             `${url}/get-leaves/${index}/${Number(index) + 1}`,
-            `${i18n("logEntry")} ${new URL(url).hostname} #${index}`,
+            `${new URL(url).hostname} #${index}`,
           ),
         );
       }
     }
   }
-  return [rows, links];
+  // Both systems set the expiry to the signing time plus max_age: the
+  // certificate's issue time for Sigstore, the median witness time for Sigsum
+  rows.push(
+    [i18n("signedOn"), when(stored.validUntil - enrollment.max_age)],
+    [i18n("validUntil"), when(stored.validUntil)],
+  );
+
+  // The record page explains what was verified, one section per part
+  const records = ["manifest", "enrollment"].map((part) => {
+    const hash = new URLSearchParams({ ...entry, part });
+    const a = el("a", i18n(part), {
+      href: browser.runtime.getURL(`pages/record.html#${hash}`),
+    });
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      browser.tabs.create({ url: a.href }).then(() => window.close());
+    });
+    return a;
+  });
+  const explorer = new URLSearchParams({ q: entry.fqdn, host: entry.fqdn });
+  records.push(link(`${EXPLORER}?${explorer}`, i18n("explorer")));
+  const links = [[i18n("records"), records]];
+  if (logEntries.length) links.unshift([i18n("logEntry"), logEntries]);
+  if (source.length) links.push([i18n("source"), source]);
+  const tech = [
+    [i18n("version"), version(stored)],
+    [i18n("signedWith"), signedWith],
+  ];
+  return { rows, notes, tech, links };
 }
 
-// Renders one origin as a key/value list: the given leading rows, then the
-// version and the proof rows, with the links under Advanced.
-function keyValueList(rows) {
-  const dl = el("dl");
+// A label/value grid; a value is text, a node, or a list of nodes
+function keyValueList(rows, cls) {
+  const dl = el("dl", undefined, cls ? { class: cls } : {});
   for (const [label, value] of rows) {
-    const text = typeof value === "string" ? value : value.textContent;
-    const dd = el("dd", undefined, { title: text ?? "" });
-    dd.append(value);
+    const dd = el("dd");
+    dd.append(...[].concat(value));
+    if (typeof value === "string") dd.title = value;
     dl.append(el("dt", label), dd);
   }
   return dl;
 }
 
+const note = (text, strong = false) =>
+  el("p", text, { class: strong ? "note strong" : "note" });
+
 const when = (seconds) =>
-  new Date(seconds * 1000).toLocaleString(undefined, {
+  new Date(seconds * 1000).toLocaleDateString(undefined, {
     dateStyle: "medium",
-    timeStyle: "short",
   });
 
 const version = (stored) => stored.manifest.version.replace(/^\D+(?=\d)/, "");
 
-const icon = (ok) =>
-  el("img", undefined, {
-    src: ok ? "../icons/webcat-ok.SVG" : "../icons/webcat-error.SVG",
-    alt: ok ? "✓" : "✗",
-  });
+const renderers = {
+  permissions: {
+    message(missing) {
+      return i18n("missingPermissions", Array.from(missing).join("\n"));
+    },
+    button(missing) {
+      const b = document.createElement("button");
+      b.textContent = i18n("fix");
+      b.addEventListener("click", () => {
+        const [permissions, origins] = [[], []];
+        for (const permission of missing) {
+          if (permission.includes("://") || permission === "<all_urls>") {
+            origins.push(permission);
+          } else {
+            permissions.push(permission);
+          }
+        }
+        try {
+          browser.permissions.request({ permissions, origins });
+          window.close();
+        } catch {
+          // TODO: browser.permissions.request may throw. Fall back to opening
+          // a documentation page with guidance on resolving the issue manually
+        }
+      });
+      return b;
+    },
+  },
+};
 
-// One row per embedded origin: host, tick or cross, version
-function embeddedRow(fqdn, stored, ok = true) {
-  const value = el("span", fqdn);
-  value.append(" ", icon(ok));
-  if (stored) value.append(" ", version(stored));
-  return [i18n("embedded"), value];
-}
-
-// Fills rows with the origin's facts and returns its links for the details view
-async function originLinks(entry, stored, rows) {
-  const links = [];
-  if (!stored) {
-    rows.push([i18n("details"), i18n("unavailable")]);
-    return links;
-  }
-  rows.push([i18n("version"), version(stored)]);
-  if (stored.enrollment) {
-    const [proof, logLinks] = await proofRows(stored);
-    rows.push(...proof);
-    links.push(...logLinks);
-    // Both systems set the expiry to the signing time plus max_age: the
-    // certificate's issue time for Sigstore, the median witness time for Sigsum
-    const signedOn = stored.validUntil - stored.enrollment.max_age;
-    const witnesses = stored.provenance?.witnesses;
-    rows.push(
-      [
-        i18n("signedOn"),
-        witnesses
-          ? i18n("witnessedBy", when(signedOn), witnesses)
-          : when(signedOn),
-      ],
-      [i18n("validUntil"), when(stored.validUntil)],
-    );
-  }
-  // Internal items first, external links last. A tab created through the
-  // tabs API runs in a web process, where Firefox's JSON viewer renders the
-  // redirected data: URL
-  const internal = [];
-  for (const part of ["manifest", "enrollment"]) {
-    const a = el("a", i18n(part), { href: "#" });
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      browser.tabs
-        .create({
-          url: `${JSON_ORIGIN}/${part}/${encodeURIComponent(entry.key)}`,
-        })
-        .then(() => window.close());
-    });
-    internal.push(a);
-  }
-  const explorer = new URLSearchParams({ q: entry.fqdn, host: entry.fqdn });
-  links.push(link(`${EXPLORER}?${explorer}`, i18n("explorer")));
-  return [...internal, ...links];
-}
-
-function indented(...children) {
-  const section = el("section", undefined, { class: "indented" });
-  section.append(...children);
-  return section;
+// Technical details of one origin: the technical rows, then the link groups
+function detailsBlock({ tech, links }) {
+  return [keyValueList(tech), el("hr"), keyValueList(links)];
 }
 
 // Slides between the main view and the details view, like panelmultiview
@@ -352,6 +325,15 @@ function show(id) {
   views.style.height = `${view.offsetHeight}px`;
   views.classList.toggle("sub", id === "sub");
 }
+
+// Per state: cat icon, glyph class and mark, heading and sentence
+const STATES = {
+  verified: ["webcat-ok", "ok", "\u2713", "statusVerified", "summaryVerified"],
+  failed: ["webcat-error", "failed", "\u2715", "statusFailed", "summaryFailed"],
+  verifying: ["webcat", "verifying", "", "statusVerifying", "summaryVerifying"],
+  notCovered: ["webcat", "", "", "statusNotCovered", "summaryNotCovered"],
+  warning: ["webcat-error", "failed", "!", "webcatNotOperational", ""],
+};
 
 document.addEventListener("DOMContentLoaded", async () => {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -365,102 +347,77 @@ document.addEventListener("DOMContentLoaded", async () => {
       const button = renderers[id].button(...warnings[id]);
       warning.prepend(button);
     }
-    document.getElementById("main").prepend(warning);
+    document.getElementById("main-body").prepend(warning);
   }
 
   for (const e of document.querySelectorAll("[data-i18n]")) {
     e.textContent = i18n(e.dataset.i18n);
   }
+  // The background sets the state; a popup without one is the manifest
+  // default, shown on pages WEBCAT never touched
+  const state = params.has("warnings")
+    ? "warning"
+    : (params.get("state") ?? "notCovered");
+  const [icon, glyph, mark, status, summary] =
+    STATES[state] ?? STATES.notCovered;
   const origin = params.get("origin");
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  const title = tab?.id
-    ? await browser.pageAction.getTitle({ tabId: tab.id })
-    : "";
-
-  // Header row like Firefox's trust panel: favicon and host on the left, the
-  // status button on the right; details slide in from the right
-  const errorPage = browser.runtime.getURL("pages/error.html");
-  let host = URL.parse(tab?.url ?? "")?.hostname ?? "";
-  const status = document.getElementById("trustpanel-popup-connection");
-  const statusIcon = document.getElementById("trustpanel-connection-icon");
-  const statusLabel = document.getElementById("trustpanel-connection-label");
-  const rows = [];
-  const embedded = [];
-  let icon = "webcat";
-  let label = i18n("statusNotCovered");
-  if (origin) {
-    icon = "webcat-ok";
-    label = i18n("statusVerified");
-  } else if (title === i18n("webcatVerificationFailed")) {
-    icon = "webcat-error";
-    label = i18n("statusFailed");
-    status.classList.add("failed");
-    // The error page carries the code and host in its fragment. In a frame,
-    // the tab's own URL is the parent's, so look at every frame of the tab.
-    const frames = tab?.id
-      ? await browser.webNavigation.getAllFrames({ tabId: tab.id })
-      : [];
-    for (const frame of frames ?? []) {
-      if (!frame.url.startsWith(errorPage)) continue;
-      const p = new URLSearchParams(new URL(frame.url).hash.slice(1));
-      const frameHost = p.get("host") ?? "";
-      const code = p.get("code") ?? "UNKNOWN";
-      if (frame.frameId === 0) {
-        host = frameHost;
-        rows.push([i18n("error"), code]);
-      } else {
-        rows.push([i18n("error"), `${code} (${frameHost})`]);
-        embedded.push(embeddedRow(frameHost, undefined, false));
-      }
-    }
-  } else if (title === i18n("webcatIsVerifying")) {
-    label = i18n("statusVerifying");
-  }
-  document.getElementById("trustpanel-popup-host").textContent = host;
-  const favicon = document.getElementById("trustpanel-popup-icon");
-  favicon.src =
-    tab?.favIconUrl || "chrome://global/skin/icons/defaultFavicon.svg";
-  favicon.addEventListener("error", () => {
-    favicon.src = "chrome://global/skin/icons/defaultFavicon.svg";
-  });
-  statusIcon.src = `../icons/${icon}.SVG`;
-  statusLabel.textContent = label;
-  status.hidden = false;
-
-  // Main view: the facts. Details view: the links, per origin.
+  const delegation = params.get("delegation");
   const frames = params.getAll("frame").map((f) => JSON.parse(f));
-  const framesStored = await Promise.all(frames.map(loadStored));
-  frames.forEach((f, i) => embedded.push(embeddedRow(f.fqdn, framesStored[i])));
+  document.getElementById("status-icon").src = `../icons/${icon}.SVG`;
+  document.getElementById("status-glyph").className = glyph;
+  document.getElementById("status-glyph").textContent = mark;
+  document.getElementById("status").textContent = i18n(status);
+  document.getElementById("summary").textContent = !summary
+    ? ""
+    : state === "verified" && delegation
+      ? i18n("summaryDelegated", delegation)
+      : i18n(summary);
 
   const mainBody = document.getElementById("main-body");
   const subBody = document.getElementById("sub-body");
-  if (origin) {
-    const delegation = params.get("delegation");
-    if (delegation) {
-      rows.push([i18n("delegation"), delegation]);
-    }
+  const button = document.getElementById("details");
+  if (state === "failed") {
+    mainBody.append(
+      note(i18n("failedAdvice")),
+      el("hr"),
+      keyValueList([[i18n("errorCode"), params.get("code") ?? ""]], "stacked"),
+    );
+  } else if (state === "verified" && origin) {
     const entry = JSON.parse(origin);
-    const links = await originLinks(entry, await loadStored(entry), rows);
-    const linkList = el("div", undefined, { class: "links" });
-    linkList.append(...links);
-    subBody.append(linkList);
+    const described = await describe(entry, await loadStored(entry));
+    const rows = delegation
+      ? [
+          [i18n("youreOn"), entry.fqdn],
+          [i18n("codeFrom"), delegation],
+          ...described.rows,
+        ]
+      : described.rows;
+    mainBody.append(el("hr"), keyValueList(rows));
+    mainBody.append(...described.notes.map((n) => note(n)));
+    if (delegation) {
+      mainBody.append(note(i18n("noteDelegated", delegation), true));
+    }
+    mainBody.append(note(i18n("noteVerified")));
+    subBody.append(...detailsBlock(described));
+    if (described.tech.length) button.textContent = i18n("technicalDetails");
+  } else if (state === "notCovered" && frames.length) {
+    button.textContent =
+      frames.length === 1
+        ? i18n("embeddedPartOne")
+        : i18n("embeddedParts", String(frames.length));
   }
-  if (rows.length + embedded.length > 0) {
-    mainBody.append(indented(keyValueList([...rows, ...embedded])));
-  }
-  for (const [i, frame] of frames.entries()) {
-    const frameRows = [];
-    const links = await originLinks(frame, framesStored[i], frameRows);
-    const linkList = el("div", undefined, { class: "links" });
-    linkList.append(...links);
+  for (const frame of frames) {
+    const described = await describe(frame, await loadStored(frame));
     subBody.append(
-      indented(el("h2", `${i18n("embedded")}: ${frame.fqdn}`)),
-      linkList,
+      el("h2", frame.fqdn),
+      keyValueList([...described.tech.slice(0, 1), ...described.rows]),
+      el("hr"),
+      keyValueList(described.links),
     );
   }
 
-  status.disabled = subBody.childElementCount === 0;
-  status.addEventListener("click", () => show("sub"));
+  button.hidden = !button.textContent;
+  button.addEventListener("click", () => show("sub"));
   document.getElementById("back").addEventListener("click", () => show("main"));
   show("main");
 });

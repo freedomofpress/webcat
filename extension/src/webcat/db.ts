@@ -26,16 +26,21 @@ export class WebcatDatabase extends NamespacedKVStore implements Database {
   readonly nonOrigins: LRUSet<CacheKey<CachePartition>>;
   readonly enrollments = this.namespace("enrollments");
   readonly baselines = this.namespace("baselines");
+  readonly #originStore = this.namespace("origins");
 
   constructor(config: WebcatDatabaseConfig) {
     super(config.namespace);
     this.origins = new PersistentLRUCache(
       config.originCacheSize,
-      this.namespace("origins"),
+      this.#originStore,
       "session",
       OriginState,
     );
     this.nonOrigins = new LRUSet(config.nonOriginCacheSize);
+  }
+
+  originKey(key: CacheKey<CachePartition>) {
+    return this.#originStore.qualify(key);
   }
 
   async updateList(
