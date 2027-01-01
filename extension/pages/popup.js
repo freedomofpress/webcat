@@ -368,7 +368,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     mainBody.append(
       note(i18n("failedAdvice")),
       el("hr"),
-      keyValueList([[i18n("errorCode"), params.get("code") ?? ""]], "stacked"),
+      note(i18n("errorCode", params.get("code") ?? "")),
     );
   } else if (state === "verified" && origin) {
     const entry = JSON.parse(origin);

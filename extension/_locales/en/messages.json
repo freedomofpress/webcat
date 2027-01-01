@@ -24,19 +24,7 @@
     "message": "File: $1"
   },
   "WEBCAT_errorCode": {
-    "message": "Error code"
-  },
-  "WEBCAT_webcatVerificationSuccessful": {
-    "message": "WEBCAT verification successful"
-  },
-  "WEBCAT_webcatVerificationFailed": {
-    "message": "WEBCAT verification failed"
-  },
-  "WEBCAT_webcatIsVerifying": {
-    "message": "WEBCAT is verifying this site"
-  },
-  "WEBCAT_webcatNotEnrolled": {
-    "message": "This site is not enrolled in WEBCAT"
+    "message": "Error code: $1"
   },
   "WEBCAT_webcatPartiallyVerified": {
     "message": "This site is not enrolled in WEBCAT, but it embeds WEBCAT-verified content"
