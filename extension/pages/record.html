@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; object-src 'none';"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../icons/webcat-ok.SVG" />
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="record.css" />
+    <script src="public-sigstore.js"></script>
+    <script src="shared.js"></script>
+    <script src="record.js"></script>
+    <title>WEBCAT</title>
+  </head>
+  <body>
+    <main>
+      <header class="container">
+        <img class="illustration" src="../icons/webcat-ok.SVG" alt="" />
+        <div>
+          <h1 id="title"></h1>
+          <p id="intro"></p>
+        </div>
+      </header>
+      <section id="enrollment" class="card">
+        <h2 data-i18n="enrollment"></h2>
+        <p class="note" data-i18n="recEnrollment"></p>
+      </section>
+      <section id="manifest" class="card">
+        <h2 data-i18n="manifest"></h2>
+        <p class="note" data-i18n="recManifest"></p>
+      </section>
+      <section id="signatures" class="card">
+        <h2 data-i18n="recSignatures"></h2>
+        <p class="note" data-i18n="recSignaturesExplain"></p>
+      </section>
+      <details class="card">
+        <summary data-i18n="recRaw"></summary>
+        <pre id="raw"></pre>
+      </details>
+    </main>
+  </body>
+</html>

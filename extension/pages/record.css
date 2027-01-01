@@ -1,0 +1,60 @@
+body {
+  padding: 2rem;
+}
+
+main {
+  width: min(100%, 720px);
+  margin: 0 auto;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.467rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+header p {
+  margin: 0;
+}
+
+section,
+details {
+  margin-top: 1.5rem;
+}
+
+section p {
+  margin: 0.25rem 0 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  text-align: start;
+  vertical-align: top;
+  padding: 0.25rem 0.5rem 0.25rem 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+th {
+  border-top: 0;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details pre {
+  margin-top: 0.75rem;
+}

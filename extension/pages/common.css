@@ -40,6 +40,37 @@ button.primary:hover {
   background-color: light-dark(#5939a8, #d4c1ff);
 }
 
+.container {
+  display: flex;
+  align-items: center;
+  gap: 2.5rem;
+  width: min(100%, 720px);
+}
+
+.illustration {
+  flex: none;
+  width: 128px;
+}
+
+@media (max-width: 640px) {
+  .container {
+    flex-direction: column;
+    align-items: start;
+    gap: 1.5rem;
+  }
+
+  .illustration {
+    width: 72px;
+  }
+}
+
+.card {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, currentColor 4%, transparent);
+}
+
 hr {
   border: 0;
   border-top: 1px solid var(--border);
@@ -70,4 +101,17 @@ dd a {
 a.external::after {
   content: " \2197";
   font-size: 0.85em;
+}
+
+code,
+pre,
+.mono {
+  font-family: monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  white-space: pre-wrap;
+  margin: 0;
 }

@@ -206,6 +206,12 @@
   "WEBCAT_records": {
     "message": "Records"
   },
+  "WEBCAT_manifest": {
+    "message": "Manifest"
+  },
+  "WEBCAT_enrollment": {
+    "message": "Enrollment"
+  },
   "WEBCAT_source": {
     "message": "Source"
   },
@@ -250,5 +256,95 @@
   },
   "WEBCAT_noteDelegated": {
     "message": "Being verified with $1's keys does not mean $1 runs this site. It ships the same signed code, possibly with its own configuration and servers."
+  },
+  "WEBCAT_recTitle": {
+    "message": "What WEBCAT verified for $1"
+  },
+  "WEBCAT_recIntro": {
+    "message": "WEBCAT lets this site run only code listed in a manifest that its enrolled signers signed and a transparency log recorded. This page shows those records as the extension verified them."
+  },
+  "WEBCAT_recEnrollment": {
+    "message": "What the site registered in the WEBCAT list: who may sign its code and how. It changes only when the site re-enrolls, and WEBCAT accepts a manifest only if it is signed this way."
+  },
+  "WEBCAT_recManifest": {
+    "message": "The files the site may serve, each with the hash of its contents. The browser runs a script only if its hash is in this list, and the content security policy keeps pages from loading anything else."
+  },
+  "WEBCAT_recSignatures": {
+    "message": "Signatures"
+  },
+  "WEBCAT_recSignaturesExplain": {
+    "message": "The proof that the enrolled signers signed this manifest and that a transparency log recorded it. WEBCAT checked this before letting the page load."
+  },
+  "WEBCAT_recRaw": {
+    "message": "Raw records"
+  },
+  "WEBCAT_recSigningSystem": {
+    "message": "Signing system"
+  },
+  "WEBCAT_recSignerKeys": {
+    "message": "Signer keys"
+  },
+  "WEBCAT_recThreshold": {
+    "message": "Required signatures"
+  },
+  "WEBCAT_recThresholdValue": {
+    "message": "$1 of $2 keys"
+  },
+  "WEBCAT_recLogs": {
+    "message": "Transparency logs"
+  },
+  "WEBCAT_recWitnessPolicy": {
+    "message": "Witness policy"
+  },
+  "WEBCAT_recCAs": {
+    "message": "Certificate authorities"
+  },
+  "WEBCAT_recClaims": {
+    "message": "Required certificate claims"
+  },
+  "WEBCAT_recClaim": {
+    "message": "Claim $1"
+  },
+  "WEBCAT_recClaimsExplain": {
+    "message": "Every claim must appear in the signing certificate. A value starting with ^ in the raw record only has to match the beginning."
+  },
+  "WEBCAT_recMaxAge": {
+    "message": "Signature lifetime"
+  },
+  "WEBCAT_recDays": {
+    "message": "$1 days"
+  },
+  "WEBCAT_recTimestamp": {
+    "message": "Timestamp"
+  },
+  "WEBCAT_recFiles": {
+    "message": "Files"
+  },
+  "WEBCAT_recFilesCount": {
+    "message": "$1 files, listed below"
+  },
+  "WEBCAT_recFallback": {
+    "message": "Fallback hashes"
+  },
+  "WEBCAT_recFallbackExplain": {
+    "message": "Accepted at any path when a page is opened, for error pages and single-page apps, but never for scripts a page loads."
+  },
+  "WEBCAT_recWasm": {
+    "message": "WebAssembly modules"
+  },
+  "WEBCAT_recCsp": {
+    "message": "Content security policy"
+  },
+  "WEBCAT_recCspFor": {
+    "message": "Policy for $1"
+  },
+  "WEBCAT_recPath": {
+    "message": "Path"
+  },
+  "WEBCAT_recHash": {
+    "message": "SHA-256"
+  },
+  "WEBCAT_identity": {
+    "message": "Identity"
   }
 }
