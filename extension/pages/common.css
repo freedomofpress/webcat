@@ -51,7 +51,6 @@ dt {
   color: var(--deemphasized);
 }
 
-/* Label and value rows */
 dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -68,7 +67,6 @@ dd a {
   display: block;
 }
 
-/* Links that leave the extension */
 a.external::after {
   content: " \2197";
   font-size: 0.85em;

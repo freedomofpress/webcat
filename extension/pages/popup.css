@@ -1,7 +1,3 @@
-/* Layout from the URA design on issue #200: a card with the status in the
-   header, one sentence, the facts, the notes, and a "Technical details" row
-   that slides in a second view. Colors and type come from common.css. */
-
 body {
   width: 360px;
   font-size: 13px;
@@ -56,7 +52,6 @@ h1 {
   height: 20px;
 }
 
-/* Status glyph: a circled check or cross, or a spinner, drawn in CSS */
 #status-glyph {
   box-sizing: border-box;
   width: 16px;
@@ -108,7 +103,6 @@ dl.stacked {
   gap: 0.25rem;
 }
 
-/* One line per value in the popup; the record page shows the full text */
 dd {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -121,7 +115,6 @@ h2 {
   font-weight: 600;
 }
 
-/* Rows that move between the views, without the pill look of other buttons */
 .nav,
 .back {
   display: flex;
