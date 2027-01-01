@@ -237,20 +237,8 @@ async function describe(entry, stored) {
     [i18n("validUntil"), when(stored.validUntil)],
   );
 
-  // The record page explains what was verified, one section per part
-  const records = ["manifest", "enrollment"].map((part) => {
-    const hash = new URLSearchParams({ ...entry, part });
-    const a = el("a", i18n(part), {
-      href: browser.runtime.getURL(`pages/record.html#${hash}`),
-    });
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      browser.tabs.create({ url: a.href }).then(() => window.close());
-    });
-    return a;
-  });
   const explorer = new URLSearchParams({ q: entry.fqdn, host: entry.fqdn });
-  records.push(link(`${EXPLORER}?${explorer}`, i18n("explorer")));
+  const records = [link(`${EXPLORER}?${explorer}`, i18n("explorer"))];
   const links = [[i18n("records"), records]];
   if (logEntries.length) links.unshift([i18n("logEntry"), logEntries]);
   if (source.length) links.push([i18n("source"), source]);

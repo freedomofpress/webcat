@@ -67,3 +67,9 @@ dd {
 dd a {
   display: block;
 }
+
+/* Links that leave the extension */
+a.external::after {
+  content: " \2197";
+  font-size: 0.85em;
+}
