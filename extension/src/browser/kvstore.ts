@@ -68,6 +68,11 @@ export class KVStore {
   async remove(key: string, area: "local" | "session" = "local") {
     return browser.storage[area].remove(key);
   }
+
+  /** The key as stored; a plain store stores it as is. */
+  qualify(key: string) {
+    return key;
+  }
 }
 
 /**
@@ -89,14 +94,14 @@ export class NamespacedKVStore implements KVStore {
     this.#store = store;
   }
 
-  /** The key as stored, with the namespace prefix. */
+  /** The key as stored, with every enclosing namespace prefixed. */
   qualify(key: string) {
-    return `${this.#namespace}:${key}`;
+    return this.#store.qualify(`${this.#namespace}:${key}`);
   }
 
   async get(key: string, area: "local" | "session" = "local") {
     using _lock = await this.#mutex.acquire();
-    const namespacedKey = this.qualify(key);
+    const namespacedKey = `${this.#namespace}:${key}`;
     return await this.#store.get(namespacedKey, area);
   }
 
