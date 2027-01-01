@@ -94,39 +94,20 @@ async function isPublicSigstore(trustedRoot) {
 const platformName = (host) =>
   PLATFORMS.find(([needle]) => host?.includes(needle))?.[1] ?? host;
 
-// Derives organization/repository, ref and workflow from the Sigstore claims
-// of a CI job on a forge (Fulcio's ci-provider issuers: GitHub, GitLab,
-// Codefresh, Buildkite, CircleCI, Buddy). Other identities (email, username,
-// SPIFFE, Kubernetes, URI) and the value after a "^" prefix pin are shown as is.
-function builtFrom(claims) {
-  const get = (oid) => claims[oid]?.replace(/^\^/, "");
-  const [san = "", sanRef] = (get(SAN) ?? "").split("@");
-  const url = URL.parse(san);
-  // Kubernetes service account URIs live under kubernetes.io and are identities
-  const forge =
-    url && /^https?:$/.test(url.protocol) && url.hostname !== "kubernetes.io"
-      ? url
-      : null;
-  const path = forge?.pathname.slice(1) ?? "";
-  // GitLab separates project and config path with "//"; the others put the
-  // organization and repository in the first two segments
-  const [sanRepo, sanConfig] = path.includes("//")
-    ? path.split("//")
-    : [
-        path.split("/").slice(0, 2).join("/"),
-        path.split("/").slice(2).join("/"),
-      ];
-  const repo =
-    get(FULCIO + "12") ??
-    (forge && sanRepo ? `${forge.origin}/${sanRepo}` : undefined);
-  const ref = get(FULCIO + "14") ?? sanRef;
-  const config = get(FULCIO + "18")?.split("@")[0] ?? sanConfig;
-  const issuer = get(FULCIO + "8") ?? get(FULCIO + "1");
+// The repository, ref and workflow a CI job's certificate carries; other
+// identities (email, SPIFFE, Kubernetes, URI) only have the SAN
+function builtFrom(provenance = {}) {
+  const repo = provenance[FULCIO + "12"];
+  const config = provenance[FULCIO + "18"]?.split("@")[0];
+  // v1 certificates, before 2023, only carry the issuer and the identity
+  const issuer = provenance[FULCIO + "8"] ?? provenance[FULCIO + "1"];
+  const strip = (s, prefix) =>
+    s?.startsWith(prefix) ? s.slice(prefix.length) : s;
   return {
     repo,
-    ref: ref?.replace(/^refs\//, ""),
-    workflow: config?.replace(`${repo}/`, "") || undefined,
-    identity: get(SAN),
+    ref: strip(provenance[FULCIO + "14"], "refs/"),
+    workflow: strip(config, `${repo}/`),
+    identity: provenance[SAN],
     platform: platformName(URL.parse(issuer ?? "")?.hostname ?? issuer),
   };
 }
@@ -167,9 +148,7 @@ async function describe(entry, stored) {
     if (publicLog && (await isPublicSigstore(enrollment.trusted_root))) {
       signedWith = i18n("publicSigstore");
       rows.push([i18n("signedWith"), "Sigstore"]);
-      // Certificate values beat the pinned claims: they are what was signed
-      const facts = { ...enrollment.claims, ...provenance };
-      const { repo, ref, workflow, identity, platform } = builtFrom(facts);
+      const { repo, ref, workflow, identity, platform } = builtFrom(provenance);
       if (repo) {
         const repoUrl = URL.parse(repo);
         // The row is text; the repository link goes under the details
